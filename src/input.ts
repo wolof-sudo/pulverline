@@ -8,13 +8,13 @@ export class Controls {
   device: Device;
   onDevice: (d: Device) => void = () => {};
   onButton: (b: 'start' | 'respawn' | 'menu') => void = () => {};
-  private touch = { steer: 0, up: false, down: false, jump: false, shift: false };
+  private touch = { steer: 0, up: false, down: false, jump: false, shift: false, ff: false, fb: false };
   private padPrev: boolean[] = [];
 
   constructor(private touchRoot: HTMLElement) {
     this.device = Controls.isTouchDevice() ? 'touch' : 'keyboard';
     window.addEventListener('keydown', (e) => {
-      if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'ShiftLeft', 'ShiftRight'].includes(e.code)) e.preventDefault();
+      if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'ShiftLeft', 'ShiftRight', 'PageUp', 'PageDown'].includes(e.code)) e.preventDefault();
       if (e.repeat) return;
       this.keys.add(e.code);
       this.setDevice('keyboard');
@@ -70,7 +70,7 @@ export class Controls {
       knob.style.transform = ''; knob.parentElement!.classList.remove('act');
     };
     pad.addEventListener('pointerup', end); pad.addEventListener('pointercancel', end);
-    const hold = (sel: string, key: 'jump' | 'shift') => {
+    const hold = (sel: string, key: 'jump' | 'shift' | 'ff' | 'fb') => {
       const b = root.querySelector<HTMLElement>(sel)!;
       b.addEventListener('pointerdown', (e) => { e.preventDefault(); this.touch[key] = true; b.classList.add('down'); b.setPointerCapture(e.pointerId); });
       const up = () => { this.touch[key] = false; b.classList.remove('down'); };
@@ -78,6 +78,8 @@ export class Controls {
     };
     hold('#tjump', 'jump');
     hold('#tboost', 'shift');
+    hold('#tflipf', 'ff');
+    hold('#tflipb', 'fb');
     root.querySelector('#trespawn')!.addEventListener('click', () => this.onButton('respawn'));
     root.querySelector('#tmenu')!.addEventListener('click', () => this.onButton('menu'));
   }
@@ -90,10 +92,12 @@ export class Controls {
     i.down = k('ArrowDown') || k('KeyS');
     i.jump = k('Space');
     i.shift = k('ShiftLeft') || k('ShiftRight') || k('KeyE');
+    i.flip = (k('PageUp') ? 1 : 0) - (k('PageDown') ? 1 : 0);
     // Touch
     const t = this.touch;
     if (t.steer) i.steer = t.steer;
     i.up ||= t.up; i.down ||= t.down; i.jump ||= t.jump; i.shift ||= t.shift;
+    if (t.ff !== t.fb) i.flip = t.ff ? 1 : -1;
     // Controller
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     for (const gp of pads) {
@@ -108,6 +112,7 @@ export class Controls {
       if (b(0)) { i.jump = true; this.setDevice('gamepad'); }   // A / Kreuz
       if (b(7) || b(5) || b(2)) i.shift = true;               // RT / RB / X
       if (b(1)) i.down = true;                                // B = bremsen
+      if (b(4) !== b(6)) i.flip = b(4) ? 1 : -1;              // LB = Frontflip, LT = Backflip
       const edge = (n: number) => b(n) && !this.padPrev[n];
       if (edge(9)) this.onButton('start');                    // Start
       if (edge(3)) this.onButton('respawn');                  // Y

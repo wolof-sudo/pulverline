@@ -168,6 +168,9 @@ kbd{display:inline-block;min-width:26px;text-align:center;font:700 12px Archivo,
 #tboost{right:calc(132px + var(--safe-r));bottom:calc(26px + var(--safe-b));width:72px;height:72px;font-size:13px;background:var(--orange);color:#fff}
 #trespawn{right:calc(14px + var(--safe-r));top:calc(118px + var(--safe-t));width:44px;height:44px;font-size:13px;background:var(--ink2);color:#fff}
 #tmenu{display:none}
+.flipbtn{width:60px;height:60px;font-size:12px;background:rgba(16,35,63,.8);color:#fff;right:calc(30px + var(--safe-r))}
+#tflipf{bottom:calc(146px + var(--safe-b))}
+#tflipb{bottom:calc(146px + var(--safe-b));right:calc(98px + var(--safe-r))}
 
 #results{position:fixed;inset:0;display:grid;place-items:center;padding:16px;background:rgba(16,35,63,.5);opacity:0;pointer-events:none;transition:opacity var(--dur-base) var(--ease-out)}
 #results.open{opacity:1;pointer-events:auto}
@@ -293,6 +296,8 @@ body.touch #pts{font-size:22px}
         <span>Carven, in der Luft drehen</span><span><kbd>←</kbd> <kbd>→</kbd></span><span class="k2">Linker Stick</span><span class="k3">Stick links/rechts</span>
         <span>Hocke, in der Luft Frontflip</span><span><kbd>↑</kbd></span><span class="k2">Stick hoch</span><span class="k3">Stick hoch</span>
         <span>Bremsen, in der Luft Backflip</span><span><kbd>↓</kbd></span><span class="k2">Stick runter, B</span><span class="k3">Stick runter</span>
+        <span>Frontflip (in der Luft)</span><span><kbd>Bild ↑</kbd></span><span class="k2">LB</span><span class="k3">Front</span>
+        <span>Backflip (in der Luft)</span><span><kbd>Bild ↓</kbd></span><span class="k2">LT</span><span class="k3">Back</span>
         <span>Sprung (halten, loslassen)</span><span><kbd>Space</kbd></span><span class="k2">A</span><span class="k3">Sprung</span>
         <span>Boost, in der Luft Grab</span><span><kbd>Shift</kbd></span><span class="k2">RT oder X</span><span class="k3">Boost</span>
         <span>Zurück zum letzten Tor</span><span><kbd>R</kbd></span><span class="k2">Y</span><span class="k3">R</span>
@@ -320,6 +325,8 @@ body.touch #pts{font-size:22px}
   <div id="tpad"><div class="stick"><div class="hint">Hoch: Hocke · Runter: Bremsen</div><div id="tknob"></div></div></div>
   <button class="tbtn" id="tjump">Sprung</button>
   <button class="tbtn" id="tboost">Boost</button>
+  <button class="tbtn flipbtn" id="tflipf" aria-label="Frontflip">Front</button>
+  <button class="tbtn flipbtn" id="tflipb" aria-label="Backflip">Back</button>
   <button class="tbtn" id="trespawn" aria-label="Zurück zum letzten Tor">R</button>
   <button class="tbtn" id="tmenu">Menü</button>
 </div>

@@ -15,6 +15,17 @@ import { Spray, Snowfall, Trails, SpeedLines, Sound } from './fx';
 import { TrickScorer } from './tricks';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const hudCache = new Map<string, string>();
+function setStyleW(id: string, v: string) {
+  if (hudCache.get(id) === v) return;
+  hudCache.set(id, v);
+  $(id).style.width = v;
+}
+function setText(id: string, v: string) {
+  if (hudCache.get(id) === v) return;
+  hudCache.set(id, v);
+  $(id).textContent = v;
+}
 const nf = (n: number) => Math.round(n).toLocaleString('de-CH');
 function fmt(t: number) {
   const m = Math.floor(t / 60), s = t - m * 60;
@@ -26,7 +37,7 @@ document.body.classList.toggle('touch', isTouch);
 
 // ---------- Renderer ----------
 const canvas = $<HTMLCanvasElement>('gl');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'default' });
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true;
@@ -114,7 +125,7 @@ async function init() {
 
 function applyQuality() {
   const dpr = window.devicePixelRatio || 1;
-  const pr = quality === 'hoch' ? Math.min(dpr, 2) : quality === 'mittel' ? Math.min(dpr, 1.5) : Math.min(dpr, 1) * 0.85;
+  const pr = quality === 'hoch' ? Math.min(dpr, 1.5) : quality === 'mittel' ? Math.min(dpr, 1.2) : Math.min(dpr, 1) * 0.8;
   renderer.setPixelRatio(pr);
   const shadows = quality !== 'niedrig';
   if (renderer.shadowMap.enabled !== shadows) {
@@ -131,6 +142,7 @@ function applyQuality() {
   }
   post.enabled = quality !== 'niedrig';
   post.bloom.enabled = quality === 'hoch';
+  post.setSamples(quality === 'hoch' ? 4 : 2);
   snow.points.visible = quality !== 'niedrig';
   $('qualBtn').textContent = `Grafik: ${QLABEL[quality]}`;
   try { localStorage.setItem(QUAL_KEY, quality); } catch { /* egal */ }
@@ -181,6 +193,7 @@ interface Ghost { time: number; splits: number[]; s: number[]; }
 const GHOST_HZ = 20;
 let ghost: Ghost | null = null;
 let rec: number[] = [], splits: number[] = [], recT = 0;
+let runCount = 0;
 const timed = () => !!ev && (ev.kind === 'race' || ev.kind === 'gates');
 
 function placeAtStart() {
@@ -213,6 +226,12 @@ function startRun(e: CareerEvent | null) {
   $('tricks').innerHTML = '';
   $('evName').textContent = e ? e.name : 'Freies Fahren';
   $('score').lastElementChild!.textContent = e?.kind === 'bigair' ? 'Bester Trick' : 'Trick-Punkte';
+  const flipHint: Record<Device, string> = {
+    keyboard: 'Flips in der Luft: Bild ↑ vorwärts, Bild ↓ rückwärts',
+    gamepad: 'Flips in der Luft: LB vorwärts, LT rückwärts',
+    touch: 'Flips in der Luft: Knöpfe Front und Back',
+  };
+  if (runCount++ < 3) note(flipHint[controls.device]);
   if (e) { state = 'countdown'; countT = 3; skier.frozen = true; }
   else { state = 'run'; countT = 0; skier.frozen = false; $('count').textContent = ''; }
 }
@@ -652,8 +671,11 @@ function updateGhost() {
 }
 
 let manual = false; // Tests steuern die Zeit selbst
+// Bildrate begrenzen: 60 fps im Spiel, 30 im Menü (spart Akku auf 120-Hz-Bildschirmen)
 function frame(now: number) {
   requestAnimationFrame(frame);
+  const minGap = state === 'menu' || state === 'done' ? 1000 / 30 : 1000 / 60;
+  if (now - last < minGap - 2) return;
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   if (!manual) tick(dt, true);
@@ -730,18 +752,18 @@ function tick(dt: number, render: boolean) {
   // HUD
   if (state !== 'menu') {
     const tShow = state === 'run' || state === 'done' ? raceT + penalty : 0;
-    $('time').textContent = fmt(tShow);
-    $('sub').textContent = !ev ? (tunnel.active ? 'Im Stollen …' : 'Tricks bringen Münzen')
+    setText('time', fmt(tShow));
+    setText('sub', !ev ? (tunnel.active ? 'Im Stollen …' : 'Tricks bringen Münzen')
       : ev.gatePenalty > 0 ? `Tor ${gateIdx}/${gates.length}${penalty > 0 ? `, +${nf(penalty)} s` : ''}`
-      : ev.kind === 'bigair' ? `Gold ab ${nf(ev.medals[2])}` : `Gold ab ${nf(ev.medals[2])} Pkt`;
-    $('kmh').textContent = String(Math.round(skier.speed * 3.6));
-    $('pts').textContent = nf(ev?.kind === 'bigair' ? bestTrick : points);
-    $('boostfill').style.width = `${Math.round(skier.boost * 100)}%`;
+      : ev.kind === 'bigair' ? `Gold ab ${nf(ev.medals[2])}` : `Gold ab ${nf(ev.medals[2])} Pkt`);
+    setText('kmh', String(Math.round(skier.speed * 3.6)));
+    setText('pts', nf(ev?.kind === 'bigair' ? bestTrick : points));
+    setStyleW('boostfill', `${Math.round(skier.boost * 100)}%`);
     $('boostbox').classList.toggle('full', skier.boost > 0.98);
-    $('boostlbl').textContent = skier.boost > 0.98 ? 'Boost voll' : 'Boost lädt mit Tricks';
-    const ch = $('charge');
-    ch.style.opacity = skier.charge > 0.02 ? '1' : '0';
-    (ch.firstElementChild as HTMLElement).style.width = `${skier.charge * 100}%`;
+    setText('boostlbl', skier.boost > 0.98 ? 'Boost voll' : 'Boost lädt mit Tricks');
+    const chOn = skier.charge > 0.02;
+    if (hudCache.get('chOn') !== String(chOn)) { hudCache.set('chOn', String(chOn)); $('charge').style.opacity = chOn ? '1' : '0'; }
+    if (chOn) ($('charge').firstElementChild as HTMLElement).style.width = `${Math.round(skier.charge * 100)}%`;
     if (splitTimer > 0) { splitTimer -= dt; if (splitTimer <= 0) $('split').classList.remove('show'); }
   }
 

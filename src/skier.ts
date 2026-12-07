@@ -9,8 +9,9 @@ export interface Input {
   down: boolean;      // Boden: Bremsen · Luft: Backflip
   jump: boolean;      // gedrückt halten = laden, loslassen = springen
   shift: boolean;     // Boden: Boost · Luft: Grab
+  flip: number;       // eigene Flip-Tasten: +1 Frontflip, -1 Backflip (nur in der Luft)
 }
-export const emptyInput = (): Input => ({ steer: 0, up: false, down: false, jump: false, shift: false });
+export const emptyInput = (): Input => ({ steer: 0, up: false, down: false, jump: false, shift: false, flip: 0 });
 
 export type SkierEvent =
   | { type: 'takeoff'; speed: number }
@@ -228,7 +229,7 @@ export class Skier {
     if (inp.steer === 0) this.spinLock = false;
     const crashed = this.crashT > 0;
     if (crashed) this.crashT -= dt;
-    const flipIn = this.flipLock || crashed ? 0 : (inp.up ? 1 : 0) - (inp.down ? 1 : 0);
+    const flipIn = crashed ? 0 : inp.flip !== 0 ? inp.flip : this.flipLock ? 0 : (inp.up ? 1 : 0) - (inp.down ? 1 : 0);
     const spinIn = crashed || this.spinLock ? 0 : -inp.steer;
     this.airYawVel += (spinIn * T.spinRate - this.airYawVel) * Math.min(1, dt * 10);
     this.airPitchVel += (flipIn * T.flipRate - this.airPitchVel) * Math.min(1, dt * 10);
@@ -252,7 +253,7 @@ export class Skier {
     this.onGround = true;
     const impact = Math.max(0, -this.vel.dot(n));
     this.vel.addScaledVector(n, -this.vel.dot(n));
-    if (this.crashT > 0) return;
+    if (this.crashT > 0) { this.airYaw = 0; this.airPitch = 0; return; }
     const hsp = Math.hypot(this.vel.x, this.vel.z);
     const skiYaw = this.heading + this.airYaw;
     const velYaw = hsp > 2.5 ? Math.atan2(this.vel.x, this.vel.z) : skiYaw;
@@ -283,6 +284,9 @@ export class Skier {
     this.vel.multiplyScalar(reason === 'tree' ? 0.15 : 0.45);
     if (reason === 'tree') this.vel.y = Math.max(this.vel.y, 0);
     this.boosting = false;
+    // Luft-Drehung zurücksetzen, sonst steht der Fahrer nach dem Sturz schräg
+    this.airYaw = 0; this.airPitch = 0; this.airYawVel = 0; this.airPitchVel = 0;
+    this.grabTime = 0; this.spinLock = false; this.flipLock = false;
     this.events.push({ type: 'crash', reason });
   }
 

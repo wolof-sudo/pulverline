@@ -45,6 +45,11 @@ export class Post {
     this.grade = new ShaderPass(GradeShader);
     this.composer.addPass(this.grade);
   }
+  setSamples(n: number) {
+    for (const rt of [this.composer.renderTarget1, this.composer.renderTarget2]) {
+      if (rt.samples !== n) { rt.samples = n; rt.dispose(); }
+    }
+  }
   setSize(w: number, h: number) { this.composer.setPixelRatio(this.renderer.getPixelRatio()); this.composer.setSize(w, h); }
   setLens(tint: [number, number, number], contrast: number, sat: number) {
     this.grade.uniforms.uTint.value.set(...tint);
