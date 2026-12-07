@@ -14,6 +14,9 @@ export class RiderModel {
   private legR: THREE.Mesh;
   private skis = new THREE.Group();
   private mats: THREE.Material[] = [];
+  private paint!: { jacket: THREE.MeshStandardMaterial; pants: THREE.MeshStandardMaterial; helmet: THREE.MeshStandardMaterial; ski: THREE.MeshStandardMaterial; goggle: THREE.MeshStandardMaterial };
+  private skiParts: THREE.Object3D[] = [];
+  private board: THREE.Mesh;
 
   constructor(c: RiderColors = DEFAULT_COLORS, ghost = false) {
     const mat = (color: number, rough = 0.7) => {
@@ -25,6 +28,12 @@ export class RiderModel {
     const jacket = mat(c.jacket), pants = mat(c.pants), helmet = mat(c.helmet, 0.35), ski = mat(c.skis, 0.4);
     const dark = mat(0x161a22), goggle = mat(0xffa53a, 0.15);
     if (!ghost) (goggle as THREE.MeshStandardMaterial).metalness = 0.6;
+    this.paint = { jacket, pants, helmet, ski, goggle } as typeof this.paint;
+    // Snowboard (nur sichtbar, wenn im Shop gewählt)
+    this.board = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.035, 1.5), ski);
+    this.board.position.set(0, 0.03, 0.02);
+    this.board.visible = false;
+    this.root.add(this.board);
 
     // Ski
     for (const x of [-0.14, 0.14]) {
@@ -35,6 +44,7 @@ export class RiderModel {
       const boot = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.2, 0.3), dark);
       boot.position.set(x, 0.13, 0);
       this.skis.add(s, tip, boot);
+      this.skiParts.push(s, tip);
     }
     this.root.add(this.skis);
 
@@ -104,6 +114,13 @@ export class RiderModel {
       this.body.position.y = 0.35;
     } else this.body.rotation.z = 0;
   }
+
+  setColors(c: RiderColors) {
+    this.paint.jacket.color.setHex(c.jacket); this.paint.pants.color.setHex(c.pants);
+    this.paint.helmet.color.setHex(c.helmet); this.paint.ski.color.setHex(c.skis);
+  }
+  setGoggle(color: number) { this.paint.goggle.color.setHex(color); }
+  setBoard(on: boolean) { this.board.visible = on; this.skiParts.forEach((o) => (o.visible = !on)); }
 
   dispose() { this.mats.forEach((m) => m.dispose()); }
 }

@@ -1,103 +1,187 @@
 import * as THREE from 'three';
-import { Skier, emptyInput, type Input } from './skier';
+import { Skier, emptyInput } from './skier';
 import { gates, pathX, pathYaw, FINISH_Z, START_Z, groundHeight, Z_MAX, X_MIN, X_MAX } from './world';
+import { makeLights, makeMarkers, makeKickers, makeGates, makeArch, type GateView } from './scenery';
+import { loadTextures, setupSky, terrainMaterial, makeTerrain, makeFarMountains, makeSpruces, makeRocks, SUN_DIR, type Tex } from './realistic';
+import { Post } from './post';
+import { Controls, type Device } from './input';
 import {
-  makeSky, makeLights, makeTerrain, makeTrees, makeRocks, makeMarkers, makeKickers, makeGates, makeArch,
-  makeMountains, PALETTE, SUN_DIR,
-} from './scenery';
+  ITEMS, item, loadProfile, saveProfile, tuningFor, CAREER, medalFor, unlocked, EGG_REWARD,
+  type CareerEvent, type Item, type Slot,
+} from './profile';
+import { Tunnel } from './tunnel';
 import { RiderModel } from './rider';
 import { Spray, Snowfall, Trails, SpeedLines, Sound } from './fx';
 import { TrickScorer } from './tricks';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const nf = (n: number) => Math.round(n).toLocaleString('de-CH');
+function fmt(t: number) {
+  const m = Math.floor(t / 60), s = t - m * 60;
+  return `${m}:${s.toFixed(2).padStart(5, '0')}`;
+}
 
-// ---------- Renderer & Szene ----------
+const isTouch = Controls.isTouchDevice();
+document.body.classList.toggle('touch', isTouch);
+
+// ---------- Renderer ----------
 const canvas = $<HTMLCanvasElement>('gl');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.15;
+renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(PALETTE.horizon, 140, 1100);
-const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 6000);
-scene.add(makeSky());
-const { sun } = makeLights(scene);
-scene.add(makeTerrain(), makeTrees(), makeRocks(), makeMarkers(), makeKickers(), makeMountains());
-const gateViews = makeGates();
-gateViews.forEach((g) => scene.add(g.group));
-scene.add(makeArch(START_Z, 'PULVERLINE', 'START', '#0d1b3d'));
-scene.add(makeArch(FINISH_Z, 'ZIEL', 'PULVERLINE', '#ff6a2b'));
+const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 12000);
 
-const spray = new Spray(); scene.add(spray.points);
-const snow = new Snowfall(); scene.add(snow.points);
-const trails = new Trails(); scene.add(trails.group);
-const speedLines = new SpeedLines($<HTMLCanvasElement>('speed'));
+type Quality = 'niedrig' | 'mittel' | 'hoch';
+const QUAL_KEY = 'pulverline.quality';
+let quality: Quality = (localStorage.getItem(QUAL_KEY) as Quality) || (isTouch ? 'mittel' : 'hoch');
+const QLABEL: Record<Quality, string> = { niedrig: 'Niedrig', mittel: 'Mittel', hoch: 'Hoch' };
+
+// ---------- Spielstand ----------
+const profile = loadProfile();
+const controls = new Controls($('touch'));
 const sound = new Sound();
-
 const skier = new Skier();
-const rider = new RiderModel(); scene.add(rider.root);
-const ghostModel = new RiderModel(undefined, true); scene.add(ghostModel.root); ghostModel.root.visible = false;
 const scorer = new TrickScorer();
+const rider = new RiderModel();
+const ghostModel = new RiderModel(undefined, true);
+ghostModel.root.visible = false;
+let post: Post;
+let tunnel: Tunnel;
+let gateViews: GateView[] = [];
+let hemi: THREE.HemisphereLight, sun: THREE.DirectionalLight;
+let snow: Snowfall, spray: Spray, trails: Trails;
+const speedLines = new SpeedLines($<HTMLCanvasElement>('speed'));
+let fogBase = 0.00042;
 
-// ---------- Qualität ----------
-let quality: 'hoch' | 'niedrig' = 'hoch';
+// ---------- Laden ----------
+async function init() {
+  const bar = $('loadbar').firstElementChild as HTMLElement;
+  let tex: Tex;
+  try {
+    tex = await loadTextures(renderer, (f) => (bar.style.width = `${Math.round(f * 85)}%`));
+  } catch (err) {
+    $('loadtxt').textContent = 'Texturen konnten nicht geladen werden. Seite neu laden.';
+    throw err;
+  }
+  $('loadtxt').textContent = 'Baue den Berg …';
+  await new Promise((r) => setTimeout(r, 30));
+  setupSky(scene, renderer, tex);
+  fogBase = (scene.fog as THREE.FogExp2).density;
+  ({ hemi, sun } = makeLights(scene));
+  hemi.intensity = 0.55;
+  sun.intensity = 2.4;
+  sun.color.set(0xfff4e6);
+
+  const tmat = terrainMaterial(tex);
+  scene.add(makeTerrain(tmat, isTouch ? 3.5 : 2.5));
+  scene.add(makeFarMountains(tmat));
+  scene.add(makeSpruces(tex, isTouch ? 0.6 : 1));
+  scene.add(makeRocks(tex));
+  scene.add(makeMarkers(), makeKickers());
+  gateViews = makeGates();
+  gateViews.forEach((g) => scene.add(g.group));
+  scene.add(makeArch(START_Z, 'PULVERLINE', 'START', '#10233f'));
+  scene.add(makeArch(FINISH_Z, 'ZIEL', 'PULVERLINE', '#d52b1e'));
+
+  tunnel = new Tunnel(tex);
+  scene.add(tunnel.group);
+  const [h1, h2, h3] = tunnel.holes();
+  const u = tmat.userData.uniforms;
+  u.uHole.value.copy(h1); u.uHole2.value.copy(h2); u.uHole3.value.copy(h3);
+  tunnel.onTreasure = onTreasure;
+  tunnel.onExit = (where) => toast(where === 'right' ? 'Beim Wasserfall wieder draussen' : 'Zurück auf der Piste');
+
+  spray = new Spray(); scene.add(spray.points);
+  snow = new Snowfall(); scene.add(snow.points);
+  trails = new Trails(); scene.add(trails.group);
+  scene.add(rider.root, ghostModel.root);
+
+  post = new Post(renderer, scene, camera);
+  bar.style.width = '100%';
+  applyQuality();
+  applyGear();
+  placeAtStart();
+  // Shader vorab kompilieren, damit das erste Bild nicht hängt
+  renderer.compile(scene, camera);
+  buildMenu();
+  $('loading').classList.add('done');
+  $('shell').classList.remove('hide');
+  requestAnimationFrame(frame);
+}
+
 function applyQuality() {
-  const pr = quality === 'hoch' ? Math.min(window.devicePixelRatio, 2) : Math.min(window.devicePixelRatio, 1) * 0.8;
+  const dpr = window.devicePixelRatio || 1;
+  const pr = quality === 'hoch' ? Math.min(dpr, 2) : quality === 'mittel' ? Math.min(dpr, 1.5) : Math.min(dpr, 1) * 0.85;
   renderer.setPixelRatio(pr);
-  renderer.shadowMap.enabled = quality === 'hoch';
-  scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m) m.needsUpdate = true; });
-  snow.points.visible = quality === 'hoch';
-  $('qualBtn').textContent = `Grafik: ${quality === 'hoch' ? 'Hoch' : 'Niedrig'}`;
+  const shadows = quality !== 'niedrig';
+  if (renderer.shadowMap.enabled !== shadows) {
+    renderer.shadowMap.enabled = shadows;
+    scene.traverse((o) => {
+      const m = (o as THREE.Mesh).material;
+      if (m) (Array.isArray(m) ? m : [m]).forEach((x) => (x.needsUpdate = true));
+    });
+  }
+  const sz = quality === 'hoch' ? 2048 : 1024;
+  if (sun.shadow.mapSize.x !== sz) {
+    sun.shadow.mapSize.set(sz, sz);
+    sun.shadow.map?.dispose(); sun.shadow.map = null;
+  }
+  post.enabled = quality !== 'niedrig';
+  post.bloom.enabled = quality === 'hoch';
+  snow.points.visible = quality !== 'niedrig';
+  $('qualBtn').textContent = `Grafik: ${QLABEL[quality]}`;
+  try { localStorage.setItem(QUAL_KEY, quality); } catch { /* egal */ }
   resize();
 }
 function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h, false);
+  post?.setSize(w, h);
   camera.aspect = w / h; camera.updateProjectionMatrix();
-  spray.setScale(h * renderer.getPixelRatio());
+  spray?.setScale(h * renderer.getPixelRatio());
 }
 window.addEventListener('resize', resize);
 
-// ---------- Eingabe ----------
-const keys = new Set<string>();
-const GAME_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'ShiftLeft', 'ShiftRight'];
-window.addEventListener('keydown', (e) => {
-  if (GAME_KEYS.includes(e.code)) e.preventDefault();
-  if (e.repeat) return;
-  keys.add(e.code);
-  if (e.code === 'Enter') { if (state !== 'menu') startRace(); else { sound.start(); startRace(); } }
-  if (e.code === 'KeyR' && (state === 'race' || state === 'done')) respawn();
-  if (e.code === 'KeyM') toggleMute();
-  if (e.code === 'KeyQ') { quality = quality === 'hoch' ? 'niedrig' : 'hoch'; applyQuality(); }
-});
-window.addEventListener('keyup', (e) => keys.delete(e.code));
-window.addEventListener('blur', () => keys.clear());
-function readInput(): Input {
-  const i = emptyInput();
-  const k = (c: string) => keys.has(c);
-  i.steer = (k('ArrowRight') || k('KeyD') ? 1 : 0) - (k('ArrowLeft') || k('KeyA') ? 1 : 0);
-  i.up = k('ArrowUp') || k('KeyW');
-  i.down = k('ArrowDown') || k('KeyS');
-  i.jump = k('Space');
-  i.shift = k('ShiftLeft') || k('ShiftRight') || k('KeyE');
-  return i;
+// ---------- Ausrüstung ----------
+function applyGear(over?: Partial<Record<Slot, string>>) {
+  const eq = { ...profile.equipped, ...over };
+  const suit = item(eq.suit), gog = item(eq.goggles), gear = item(eq.gear);
+  if (suit.colors) rider.setColors(suit.colors);
+  rider.setGoggle(gog.lens!.color);
+  rider.setBoard(!!gear.board);
+  const l = gog.lens!;
+  post?.setLens(l.tint, l.contrast, l.sat);
+  if (scene.fog) (scene.fog as THREE.FogExp2).density = fogBase * l.fog;
+  if (tunnel) tunnel.glow.visible = !!l.reveal;
+  if (!over) skier.tune = tuningFor(profile);
+  $('gearMenu').textContent = gear.name;
+}
+function addCoins(n: number) {
+  if (n <= 0) return;
+  profile.coins += n;
+  saveProfile(profile);
+  const w = $('wallet');
+  w.classList.remove('pop'); void w.offsetWidth; w.classList.add('pop');
+  refreshCoins();
+}
+function refreshCoins() {
+  $('coins').textContent = nf(profile.coins);
+  $('coinsMenu').textContent = nf(profile.coins);
 }
 
-// ---------- Ghost / Bestzeit ----------
+// ---------- Zustand ----------
+type State = 'menu' | 'countdown' | 'run' | 'done';
+let state: State = 'menu';
+let ev: CareerEvent | null = null;   // null = Freies Fahren
+let raceT = 0, countT = 0, penalty = 0, gateIdx = 0, missed = 0, points = 0, bestTrick = 0, maxV = 0, crashes = 0, runCoins = 0;
 interface Ghost { time: number; splits: number[]; s: number[]; }
 const GHOST_HZ = 20;
 let ghost: Ghost | null = null;
-try { const raw = localStorage.getItem('pulverline.ghost.v1'); if (raw) ghost = JSON.parse(raw); } catch { ghost = null; }
-let rec: number[] = [];
-let splits: number[] = [];
-
-// ---------- Rennzustand ----------
-type State = 'menu' | 'countdown' | 'race' | 'done';
-let state: State = 'menu';
-let raceT = 0, countT = 0, penalty = 0, gateIdx = 0, missed = 0, points = 0, maxV = 0, crashes = 0;
-let lastGateZ = START_Z - 14;
-let recT = 0;
+let rec: number[] = [], splits: number[] = [], recT = 0;
+const timed = () => !!ev && (ev.kind === 'race' || ev.kind === 'gates');
 
 function placeAtStart() {
   const z = START_Z - 14;
@@ -107,115 +191,379 @@ function placeAtStart() {
   camPos.copy(skier.pos).add(new THREE.Vector3(-Math.sin(camYaw) * 7, 3, -Math.cos(camYaw) * 7));
   camY = skier.pos.y;
 }
-function startRace() {
-  $('menu').classList.add('hide');
-  $('results').classList.add('hide');
+
+function startRun(e: CareerEvent | null) {
+  sound.start();
+  ev = e;
+  closePanels();
+  $('shell').classList.add('hide');
+  $('results').classList.remove('open');
   $('hud').classList.add('on');
+  $('touch').classList.add('play');
+  if (tunnel.active) tunnel.cancel(skier);
+  tunnel.treasureTaken = false;
   placeAtStart();
   trails.clear(); scorer.reset();
-  state = 'countdown'; countT = 3;
-  raceT = 0; penalty = 0; gateIdx = 0; missed = 0; points = 0; maxV = 0; crashes = 0;
-  lastGateZ = START_Z - 14; rec = []; splits = []; recT = 0;
-  skier.frozen = true;
-  gateViews.forEach((g) => g.group.visible = true);
+  raceT = 0; penalty = 0; gateIdx = 0; missed = 0; points = 0; bestTrick = 0; maxV = 0; crashes = 0; runCoins = 0;
+  rec = []; splits = []; recT = 0;
+  const showGates = !!e && e.gatePenalty > 0;
+  gateViews.forEach((g) => (g.group.visible = showGates));
+  ghost = timed() ? (profile.ghosts[e!.id] ?? null) : null;
   ghostModel.root.visible = !!ghost;
   $('tricks').innerHTML = '';
-  updateBest();
+  $('evName').textContent = e ? e.name : 'Freies Fahren';
+  $('score').lastElementChild!.textContent = e?.kind === 'bigair' ? 'Bester Trick' : 'Trick-Punkte';
+  if (e) { state = 'countdown'; countT = 3; skier.frozen = true; }
+  else { state = 'run'; countT = 0; skier.frozen = false; $('count').textContent = ''; }
 }
+
+function toMenu() {
+  state = 'menu';
+  if (tunnel.active) tunnel.cancel(skier);
+  $('hud').classList.remove('on');
+  $('touch').classList.remove('play');
+  $('results').classList.remove('open');
+  $('shell').classList.remove('hide');
+  ghostModel.root.visible = false;
+  saveProfile(profile);
+  buildCareer();
+  menuT = 0;
+}
+
 function respawn() {
-  const z = lastGateZ;
-  const x = gateIdx > 0 ? gates[gateIdx - 1].x : pathX(z);
+  if (state === 'menu') return;
+  if (tunnel.active) tunnel.cancel(skier);
+  let i = gateIdx;
+  if (!ev || ev.gatePenalty === 0) { i = 0; while (i < gates.length && gates[i].z < skier.pos.z) i++; }
+  const z = i > 0 ? gates[i - 1].z : START_Z - 14;
+  const x = i > 0 ? gates[i - 1].x : pathX(z);
   skier.reset(x, z + 1, pathYaw(z), 10);
   trails.update(skier.pos, skier.heading, false, 0);
 }
-function finish() {
-  state = 'done';
-  const total = raceT + penalty;
-  sound.finish();
-  let pb = false;
-  if (!ghost || total < ghost.time) {
-    pb = true;
-    ghost = { time: total, splits: splits.slice(), s: rec.map((v) => Math.round(v * 1000) / 1000) };
-    try { localStorage.setItem('pulverline.ghost.v1', JSON.stringify(ghost)); } catch { /* egal */ }
-  }
-  $('rTime').textContent = fmt(total);
-  $('rPb').textContent = pb ? 'Neue Bestzeit! Dein Geist fährt ab jetzt diese Linie.' : `Bestzeit ${fmt(ghost!.time)} (+${(total - ghost!.time).toFixed(2)} s)`;
-  $('rRaw').textContent = fmt(raceT);
-  $('rMiss').textContent = `${missed} (+${penalty.toFixed(0)} s)`;
-  $('rPts').textContent = points.toLocaleString('de-CH');
-  $('rMax').textContent = `${Math.round(maxV * 3.6)} km/h`;
-  $('rCrash').textContent = `${crashes}`;
-  setTimeout(() => { if (state === 'done') $('results').classList.remove('hide'); }, 1200);
-  updateBest();
-}
-function fmt(t: number) {
-  const m = Math.floor(t / 60), s = t - m * 60;
-  return `${m}:${s.toFixed(2).padStart(5, '0')}`;
-}
-function updateBest() { $('bestv').textContent = ghost ? fmt(ghost.time) : '–'; }
 
-function toast(text: string, small = '', bad = false) {
+function finish() {
+  const e = ev!;
+  state = 'done';
+  sound.finish();
+  const total = raceT + penalty;
+  const value = timed() ? total : e.kind === 'bigair' ? bestTrick : points;
+  const medal = medalFor(e, value);
+  const rec0 = profile.career[e.id] ?? {};
+  const better = rec0.best === undefined || (timed() ? value < rec0.best : value > rec0.best);
+  let prize = 0;
+  if (medal > (rec0.medal ?? 0)) prize = e.reward[medal - 1] - (rec0.medal ? e.reward[rec0.medal - 1] : 0);
+  profile.career[e.id] = { best: better ? value : rec0.best, medal: Math.max(medal, rec0.medal ?? 0) as 0 | 1 | 2 | 3 };
+  if (timed() && (!ghost || total < ghost.time)) {
+    profile.ghosts[e.id] = { time: total, splits: splits.slice(), s: rec.map((v) => Math.round(v * 1000) / 1000) };
+  }
+  const finishBonus = 50;
+  addCoins(prize + finishBonus);
+  runCoins += prize + finishBonus;
+  saveProfile(profile);
+
+  $('rTitle').textContent = e.name;
+  $('rMain').textContent = timed() ? fmt(total) : `${nf(value)} Pkt`;
+  const names = ['Keine Medaille', 'Bronze', 'Silber', 'Gold'];
+  const cols = ['transparent', '#b07a43', '#a9b4c0', '#d9a400'];
+  const goalV = e.medals[Math.min(2, medal)];
+  const next = medal < 3 ? `Für ${names[medal + 1]}: ${timed() ? fmt(goalV) : nf(goalV) + ' Pkt'}` : '';
+  $('rMedal').innerHTML = '';
+  if (medal > 0) { const d = document.createElement('span'); d.className = 'disc'; d.style.background = cols[medal]; $('rMedal').append(d); }
+  const txt = document.createElement('span');
+  txt.textContent = medal > 0 ? `${names[medal]}${prize > 0 ? `. Preisgeld ${nf(prize)}` : ''}` : next;
+  $('rMedal').append(txt);
+  const rows: [string, string][] = [];
+  if (timed()) {
+    rows.push(['Fahrzeit', fmt(raceT)], ['Verpasste Tore', `${missed} (+${nf(penalty)} s)`]);
+    rows.push(['Bestzeit', better ? 'Neu!' : fmt(rec0.best!)]);
+  } else {
+    rows.push(['Fahrzeit', fmt(raceT)], [e.kind === 'bigair' ? 'Trick-Punkte gesamt' : 'Bester Trick', nf(e.kind === 'bigair' ? points : bestTrick)]);
+    rows.push(['Bestwert', better ? 'Neu!' : nf(rec0.best!)]);
+  }
+  if (medal > 0 && next) rows.push(['Nächstes Ziel', next.replace(/^Für /, '')]);
+  rows.push(['Münzen verdient', nf(runCoins)], ['Top-Speed', `${Math.round(maxV * 3.6)} km/h`], ['Stürze', String(crashes)]);
+  const tb = $('rRows'); tb.innerHTML = '';
+  for (const [a, b] of rows) {
+    const tr = document.createElement('tr');
+    const td1 = document.createElement('td'), td2 = document.createElement('td');
+    td1.textContent = a; td2.textContent = b; tr.append(td1, td2); tb.append(tr);
+  }
+  setTimeout(() => { if (state === 'done') { $('results').classList.add('open'); $('againBtn').focus(); } }, 1100);
+}
+
+function onTreasure() {
+  if (!profile.egg) {
+    profile.egg = true;
+    addCoins(EGG_REWARD);
+    runCoins += EGG_REWARD;
+    toast(`Schatz gefunden  +${nf(EGG_REWARD)}`, 'Folge dem Stollen bis zum Ende', false, true);
+    sound.finish();
+  } else toast('Die Truhe ist leer', 'Du warst schon hier');
+}
+
+// ---------- Anzeigen ----------
+function toast(text: string, small = '', bad = false, gold = false) {
   const d = document.createElement('div');
-  d.className = 'trick' + (bad ? ' bad' : '');
+  d.className = 'trick' + (bad ? ' bad' : '') + (gold ? ' gold' : '');
   d.textContent = text;
   if (small) { const s = document.createElement('small'); s.textContent = small; d.appendChild(s); }
   const box = $('tricks');
   box.appendChild(d);
   while (box.children.length > 3) box.firstChild!.remove();
-  setTimeout(() => d.remove(), 1700);
+  setTimeout(() => d.remove(), gold ? 3000 : 1700);
+}
+function note(text: string) {
+  const d = document.createElement('div');
+  d.className = 'toast'; d.textContent = text;
+  $('toasts').append(d);
+  setTimeout(() => d.remove(), 3300);
 }
 let splitTimer = 0;
 function showSplit(text: string, good: boolean) {
   const el = $('split');
   el.textContent = text;
-  el.style.color = good ? 'var(--ok)' : 'var(--bad)';
+  el.style.color = good ? '#7be3b0' : '#ffb3aa';
   el.classList.add('show');
   splitTimer = 1.6;
 }
 
-// ---------- Menü-Knöpfe ----------
-$('startBtn').addEventListener('click', () => { sound.start(); startRace(); });
-$('againBtn').addEventListener('click', () => { sound.start(); startRace(); });
-$('qualBtn').addEventListener('click', () => { quality = quality === 'hoch' ? 'niedrig' : 'hoch'; applyQuality(); });
-function toggleMute() { sound.setMuted(!sound.muted); $('muteBtn').textContent = `Ton: ${sound.muted ? 'Aus' : 'An'}`; }
-$('muteBtn').addEventListener('click', toggleMute);
-if (!matchMedia('(pointer: coarse)').matches) $('touchNote').textContent = 'Auch WASD geht. M = Ton, Q = Grafik.';
+// ---------- Menü ----------
+const panels = ['pCareer', 'pShop', 'pOnline', 'pCtrl'];
+function openPanel(id: string) {
+  panels.forEach((p) => $(p).classList.toggle('open', p === id));
+  document.querySelectorAll('.mode').forEach((m) => m.classList.toggle('cur', (m as HTMLElement).dataset.panel === id));
+  if (id === 'pShop') { shopSel = profile.equipped[shopSlot]; renderShop(); }
+  if (id === 'pCareer') buildCareer();
+  if (id === 'pCtrl') renderCtrl();
+}
+function closePanels() {
+  const wasShop = $('pShop').classList.contains('open');
+  panels.forEach((p) => $(p).classList.remove('open'));
+  document.querySelectorAll('.mode').forEach((m) => m.classList.remove('cur'));
+  if (wasShop) applyGear(); // Vorschau zurücksetzen
+}
+
+function buildMenu() {
+  $('mCareer').dataset.panel = 'pCareer';
+  $('mShop').dataset.panel = 'pShop';
+  $('mOnline').dataset.panel = 'pOnline';
+  $('mCareer').addEventListener('click', () => openPanel('pCareer'));
+  $('mShop').addEventListener('click', () => openPanel('pShop'));
+  $('mOnline').addEventListener('click', () => openPanel('pOnline'));
+  $('ctrlBtn').addEventListener('click', () => openPanel('pCtrl'));
+  $('mFree').addEventListener('click', () => startRun(null));
+  document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closePanels));
+  $('qualBtn').addEventListener('click', () => {
+    quality = quality === 'hoch' ? 'niedrig' : quality === 'niedrig' ? 'mittel' : 'hoch';
+    applyQuality();
+  });
+  $('muteBtn').addEventListener('click', toggleMute);
+  $('pausebtn').addEventListener('click', toMenu);
+  $('againBtn').addEventListener('click', () => startRun(ev));
+  $('backBtn').addEventListener('click', toMenu);
+  document.querySelectorAll<HTMLElement>('#pShop [data-slot]').forEach((b) => b.addEventListener('click', () => {
+    shopSlot = b.dataset.slot as Slot;
+    document.querySelectorAll('#pShop [data-slot]').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
+    shopSel = profile.equipped[shopSlot];
+    applyGear();
+    renderShop();
+  }));
+  $('dBuy').addEventListener('click', buyOrEquip);
+  refreshCoins();
+  buildCareer();
+}
+function toggleMute() {
+  sound.setMuted(!sound.muted);
+  $('muteBtn').textContent = sound.muted ? 'Ton aus' : 'Ton an';
+}
+
+function buildCareer() {
+  const list = $('evList'); list.innerHTML = '';
+  const signs: Record<string, string> = { race: 'red', tricks: 'blue', gates: 'red', bigair: 'black' };
+  CAREER.forEach((e, i) => {
+    const open = unlocked(profile, i);
+    const b = document.createElement('button');
+    b.className = 'ev'; b.disabled = !open;
+    const rec0 = profile.career[e.id];
+    const med = rec0?.medal ?? 0;
+    const t = e.kind === 'race' || e.kind === 'gates';
+    const goal = (v: number) => (t ? fmt(v) : `${nf(v)} Pkt`);
+    b.innerHTML = `<span class="sign ${signs[e.kind]}" aria-hidden="true"></span><b></b><span class="d"></span>
+      <span class="m"><span class="medals"><i class="${med >= 1 ? 'b' : ''}"></i><i class="${med >= 2 ? 's' : ''}"></i><i class="${med >= 3 ? 'g' : ''}"></i></span><span class="goal"></span></span>`;
+    b.querySelector('b')!.textContent = e.name;
+    b.querySelector('.d')!.textContent = open ? e.desc : 'Hol Bronze im Event davor.';
+    b.querySelector('.goal')!.textContent = med >= 3 ? `Best ${goal(rec0!.best!)}` : `Gold ${goal(e.medals[2])}`;
+    b.setAttribute('aria-label', `${e.name}, ${['keine Medaille', 'Bronze', 'Silber', 'Gold'][med]}`);
+    b.addEventListener('click', () => startRun(e));
+    list.append(b);
+  });
+}
+
+// ---------- Shop ----------
+let shopSlot: Slot = 'gear';
+let shopSel = profile.equipped.gear;
+const STAT_ROWS: [string, (t: ReturnType<typeof tuningFor>) => number][] = [
+  ['Tempo', (t) => 1 / t.drag],
+  ['Kantengriff', (t) => t.gripCarve],
+  ['Wendigkeit', (t) => t.turnSlow + t.turnFast],
+  ['Spin', (t) => t.spinRate],
+  ['Flip', (t) => t.flipRate],
+  ['Landung', (t) => t.landTol],
+  ['Tiefschnee', (t) => 2 - t.offDrag],
+];
+function tuneWith(id: string) { return tuningFor({ ...profile, equipped: { ...profile.equipped, gear: id } }); }
+function swatch(it: Item) {
+  if (it.colors) return [it.colors.jacket, it.colors.pants, it.colors.helmet, it.colors.skis];
+  if (it.lens) return [it.lens.color, it.lens.color, 0x161a22];
+  const map: Record<string, number[]> = {
+    ski_allround: [0xff6a2b, 0xf4f4f4], ski_race: [0xd52b1e, 0x10233f], ski_twin: [0x1f5fbf, 0xd4ff2a],
+    ski_powder: [0xf5f8fb, 0x8fa1b5, 0x1f5fbf], board_carve: [0x10233f, 0xff7a1a, 0x10233f],
+  };
+  return map[it.id] ?? [0xcccccc];
+}
+const hex = (n: number) => '#' + n.toString(16).padStart(6, '0');
+function renderShop() {
+  const rack = $('rack'); rack.innerHTML = '';
+  for (const it of ITEMS.filter((i) => i.slot === shopSlot)) {
+    const b = document.createElement('button');
+    b.className = 'tag';
+    b.setAttribute('aria-pressed', String(it.id === shopSel));
+    const sw = document.createElement('span'); sw.className = 'sw';
+    for (const c of swatch(it)) { const i = document.createElement('i'); i.style.background = hex(c); sw.append(i); }
+    const name = document.createElement('b'); name.textContent = it.name;
+    const st = document.createElement('span'); st.className = 'st';
+    const owned = profile.owned.includes(it.id), eq = profile.equipped[it.slot] === it.id;
+    st.textContent = eq ? 'Ausgerüstet' : owned ? 'Gekauft' : '';
+    if (eq) st.classList.add('on');
+    const price = document.createElement('span'); price.className = 'price';
+    if (!owned) { price.innerHTML = '<span class="coin"></span>'; price.append(it.price ? nf(it.price) : 'Gratis'); }
+    b.append(sw, name, st, price);
+    b.addEventListener('click', () => {
+      shopSel = it.id;
+      applyGear({ [it.slot]: it.id });  // Vorschau am Fahrer
+      renderShop();
+    });
+    rack.append(b);
+  }
+  renderDetail();
+}
+function renderDetail() {
+  const it = item(shopSel);
+  $('dDesc').textContent = it.desc;
+  const btn = $<HTMLButtonElement>('dBuy');
+  const owned = profile.owned.includes(it.id), eq = profile.equipped[it.slot] === it.id;
+  btn.disabled = eq || (!owned && profile.coins < it.price);
+  btn.textContent = eq ? 'Ausgerüstet' : owned ? 'Ausrüsten' : profile.coins >= it.price ? `Kaufen für ${nf(it.price)}` : `Noch ${nf(it.price - profile.coins)} Münzen`;
+  const box = $('dStats'); box.innerHTML = '';
+  const row = (label: string, val: string, cls = '') => {
+    const d = document.createElement('div'); d.className = 'stat';
+    const a = document.createElement('span'); a.textContent = label;
+    const b = document.createElement('span'); b.textContent = val; if (cls) b.className = cls;
+    d.append(a, b); box.append(d);
+  };
+  if (it.slot === 'gear') {
+    const now = tuneWith(profile.equipped.gear), cand = tuneWith(it.id);
+    for (const [label, f] of STAT_ROWS) {
+      const d = Math.round((f(cand) / f(now) - 1) * 100);
+      row(label, d === 0 ? 'gleich' : `${d > 0 ? '+' : '−'}${Math.abs(d)} %`, d > 0 ? 'up' : d < 0 ? 'dn' : '');
+    }
+  } else if (it.slot === 'goggles') {
+    const cur = item(profile.equipped.goggles).lens!, l = it.lens!;
+    const sight = Math.round((cur.fog / l.fog - 1) * 100), con = Math.round((l.contrast / cur.contrast - 1) * 100);
+    row('Sichtweite', sight === 0 ? 'gleich' : `${sight > 0 ? '+' : '−'}${Math.abs(sight)} %`, sight > 0 ? 'up' : sight < 0 ? 'dn' : '');
+    row('Kontrast', con === 0 ? 'gleich' : `${con > 0 ? '+' : '−'}${Math.abs(con)} %`, con > 0 ? 'up' : con < 0 ? 'dn' : '');
+    if (l.reveal) row('Besonderes', '???', 'up');
+  } else row('Fahrwerte', 'Nur Optik');
+}
+function buyOrEquip() {
+  const it = item(shopSel);
+  if (!profile.owned.includes(it.id)) {
+    if (profile.coins < it.price) return;
+    profile.coins -= it.price;
+    profile.owned.push(it.id);
+    refreshCoins();
+    note(`${it.name} gekauft`);
+  }
+  profile.equipped[it.slot] = it.id;
+  saveProfile(profile);
+  applyGear();
+  renderShop();
+}
+
+function renderCtrl() {
+  const d: Record<Device, string> = {
+    keyboard: 'Erkannt: Tastatur. Ein Controller wird automatisch übernommen, sobald du einen Knopf drückst.',
+    touch: 'Erkannt: Touchscreen. Linker Daumen lenkt, rechts sind Sprung und Boost.',
+    gamepad: 'Erkannt: Controller. Tastatur geht weiterhin.',
+  };
+  $('ctrlNow').textContent = d[controls.device];
+}
+controls.onDevice = (d) => { if ($('pCtrl').classList.contains('open')) renderCtrl(); if (d === 'gamepad') note('Controller verbunden'); };
+controls.onButton = (b) => {
+  if (b === 'respawn') respawn();
+  else if (b === 'menu') { if (state !== 'menu') toMenu(); }
+  else if (b === 'start') { if (state === 'done') startRun(ev); else if (state === 'menu') startRun(null); }
+};
+window.addEventListener('keydown', (e) => {
+  if (e.repeat) return;
+  if (e.code === 'Escape') {
+    if (state !== 'menu') toMenu();
+    else closePanels();
+  }
+  if (e.code === 'Enter' && state === 'done') startRun(ev);
+  if (e.code === 'KeyR' && (state === 'run' || state === 'done')) respawn();
+  if (e.code === 'KeyM') toggleMute();
+});
 
 // ---------- Kamera ----------
-let camYaw = 0, camY = 0, fov = 70, shake = 0;
+let camYaw = 0, camY = 0, fov = 70, menuT = 0;
 const camPos = new THREE.Vector3();
 const alignN = new THREE.Vector3(0, 1, 0);
 const tmpV = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
 
 function updateCamera(dt: number, t: number) {
+  if (state === 'menu') {
+    // langsamer Flug über den Starthang
+    menuT += dt;
+    const z = 40 + menuT * 3.5 % 900;
+    const x = pathX(z) + 22 * Math.sin(menuT * 0.05);
+    camera.position.set(x, groundHeight(x, z) + 14, z);
+    const lz = z + 60;
+    camera.lookAt(pathX(lz) - 8, groundHeight(pathX(lz), lz) + 2, lz);
+    if (camera.fov !== 62) { camera.fov = 62; camera.updateProjectionMatrix(); }
+    camPos.copy(camera.position);
+    return;
+  }
   const hsp = Math.hypot(skier.vel.x, skier.vel.z);
   const travelYaw = hsp > 2 ? Math.atan2(skier.vel.x, skier.vel.z) : skier.heading;
   let d = travelYaw - camYaw; d = Math.atan2(Math.sin(d), Math.cos(d));
-  camYaw += d * Math.min(1, dt * (skier.onGround ? 3.2 : 1.2));
-  // Höhe nachziehen lassen: Sprünge wirken grösser
+  const inT = tunnel.active;
+  camYaw += d * Math.min(1, dt * (inT ? 6 : skier.onGround ? 3.2 : 1.2));
   camY += (skier.pos.y - camY) * Math.min(1, dt * (skier.onGround ? 6 : 2.2));
   const v = skier.speed;
-  const dist = 6.0 + Math.min(2.6, v * 0.08);
-  const height = 2.3 + Math.min(1.2, v * 0.02);
+  const dist = inT ? 3.6 : 6.0 + Math.min(2.6, v * 0.08);
+  const height = inT ? 1.0 : 2.3 + Math.min(1.2, v * 0.02);
   const want = tmpV.set(skier.pos.x - Math.sin(camYaw) * dist, camY + height, skier.pos.z - Math.cos(camYaw) * dist);
-  const gh = groundHeight(want.x, want.z) + 1.2;
-  if (want.y < gh) want.y = gh;
-  camPos.lerp(want, Math.min(1, dt * 10));
+  if (inT) tunnel.centerBehind(dist, 1.9, want);
+  else {
+    const gh = groundHeight(want.x, want.z) + 1.2;
+    if (want.y < gh) want.y = gh;
+  }
+  camPos.lerp(want, Math.min(1, dt * (inT ? 14 : 10)));
   camera.position.copy(camPos);
-  // Wackeln bei hohem Tempo
-  shake = Math.max(0, (v - 20) / 15) * (skier.onGround ? 1 : 0.2) + (skier.boosting ? 0.6 : 0);
+  const shake = Math.max(0, (v - 20) / 15) * (skier.onGround ? 1 : 0.2) + (skier.boosting ? 0.6 : 0);
   if (shake > 0) {
     camera.position.x += (Math.sin(t * 43) + Math.sin(t * 71)) * 0.012 * shake;
     camera.position.y += (Math.sin(t * 57) + Math.sin(t * 89)) * 0.012 * shake;
   }
-  const look = tmpV.set(skier.pos.x + Math.sin(camYaw) * 5, (skier.onGround ? skier.pos.y : camY * 0.5 + skier.pos.y * 0.5) + 1.1, skier.pos.z + Math.cos(camYaw) * 5);
+  const look = tmpV.set(skier.pos.x + Math.sin(camYaw) * 5, (skier.onGround ? skier.pos.y : camY * 0.5 + skier.pos.y * 0.5) + (inT ? 0.8 : 1.1), skier.pos.z + Math.cos(camYaw) * 5);
   camera.lookAt(look);
   const wantFov = 68 + Math.max(0, Math.min(1, (v - 8) / 26)) * 20 + (skier.boosting ? 6 : 0);
   fov += (wantFov - fov) * Math.min(1, dt * 3);
   camera.fov = fov; camera.updateProjectionMatrix();
 }
 
-// ---------- Spielschleife ----------
+// ---------- Spiel ----------
 const STEP = 1 / 120;
 let acc = 0, last = performance.now(), time = 0;
 let frameAvg = 16, slowFor = 0;
@@ -227,14 +575,17 @@ function handleEvents() {
       sound.thump(e.impact / 8);
       if (e.air > 0.35) spray.emit(skier.pos, emitV.set(0, 1.5, 0), 4, 40 + Math.round(e.impact * 6), 0.4);
       const r = scorer.score(e);
-      if (r && state === 'race') {
+      if (r && state === 'run') {
         points += r.points;
+        bestTrick = Math.max(bestTrick, r.points);
         skier.boost = Math.min(1, skier.boost + r.points / 6000);
-        toast(`${r.name}  +${r.points.toLocaleString('de-CH')}`, r.tags.join(' · '));
+        const c = Math.round(r.points / 8);
+        addCoins(c); runCoins += c;
+        toast(`${r.name}  +${nf(r.points)}`, [...r.tags, `${nf(c)} Münzen`].join(' · '));
         sound.trick();
       } else if (r) toast(r.name, r.tags.join(' · '));
     } else if (e.type === 'crash') {
-      if (state === 'race') crashes++;
+      if (state === 'run') crashes++;
       spray.emit(skier.pos, emitV.copy(skier.vel).multiplyScalar(0.3).setY(2), 5, 90, 0.5);
       sound.thump(0.9);
       toast(e.reason === 'tree' ? 'Baum!' : 'Sturz', 'gleich geht\'s weiter', true);
@@ -243,38 +594,42 @@ function handleEvents() {
   skier.events.length = 0;
 }
 
-function raceLogic(dt: number, prevZ: number) {
+function runLogic(dt: number, prevZ: number) {
   if (state === 'countdown') {
     const before = Math.ceil(countT);
     countT -= dt;
     const now = Math.ceil(countT);
-    $('count').textContent = countT > 0 ? String(now) : 'LOS!';
+    $('count').textContent = countT > 0 ? String(now) : 'Los!';
     if (now !== before && countT > 0) sound.tone(520, 0.12, 'square', 0.12);
-    if (countT <= 0 && skier.frozen) { skier.frozen = false; state = 'race'; sound.tone(1040, 0.3, 'square', 0.14); }
+    if (countT <= 0 && skier.frozen) { skier.frozen = false; state = 'run'; sound.tone(1040, 0.3, 'square', 0.14); }
     return;
   }
   if (countT > -1) { countT -= dt; if (countT <= -0.8) $('count').textContent = ''; }
-  if (state !== 'race') return;
+  if (state !== 'run') return;
   raceT += dt;
-  const g = gates[gateIdx];
-  if (g && prevZ < g.z && skier.pos.z >= g.z) {
-    const ok = Math.abs(skier.pos.x - g.x) <= g.half;
-    gateIdx++;
-    lastGateZ = g.z;
-    splits.push(raceT + penalty);
-    gateViews[gateIdx - 1].group.visible = false;
-    if (!ok) { missed++; penalty += 2; showSplit('Tor verpasst +2 s', false); }
-    else if (ghost && ghost.splits[gateIdx - 1] !== undefined) {
-      const dlt = raceT + penalty - ghost.splits[gateIdx - 1];
-      showSplit(`${dlt <= 0 ? '−' : '+'}${Math.abs(dlt).toFixed(2)}`, dlt <= 0);
+  if (ev && ev.gatePenalty > 0) {
+    const g = gates[gateIdx];
+    if (g && prevZ < g.z && skier.pos.z >= g.z) {
+      const ok = Math.abs(skier.pos.x - g.x) <= g.half && !tunnel.active;
+      gateIdx++;
+      splits.push(raceT + penalty);
+      gateViews[gateIdx - 1].group.visible = false;
+      if (!ok) { missed++; penalty += ev.gatePenalty; showSplit(`Tor verpasst +${ev.gatePenalty} s`, false); }
+      else if (ghost && ghost.splits[gateIdx - 1] !== undefined) {
+        const dlt = raceT + penalty - ghost.splits[gateIdx - 1];
+        showSplit(`${dlt <= 0 ? '−' : '+'}${Math.abs(dlt).toFixed(2)}`, dlt <= 0);
+      }
+      sound.gate(ok);
     }
-    sound.gate(ok);
   }
-  if (prevZ < FINISH_Z && skier.pos.z >= FINISH_Z) finish();
+  if (prevZ < FINISH_Z && skier.pos.z >= FINISH_Z) {
+    if (ev) finish();
+    else note('Ziel. Fahr weiter oder drück R für den Start');
+  }
 }
 
 function recordGhost(dt: number) {
-  if (state !== 'race') return;
+  if (state !== 'run' || !timed()) return;
   recT += dt;
   while (recT >= 1 / GHOST_HZ) {
     recT -= 1 / GHOST_HZ;
@@ -305,32 +660,45 @@ function frame(now: number) {
 }
 function tick(dt: number, render: boolean) {
   time += dt;
-  // automatisch runterschalten, wenn's ruckelt
   frameAvg += (dt * 1000 - frameAvg) * 0.05;
-  if (quality === 'hoch' && state === 'race' && frameAvg > 24) { slowFor += dt; if (slowFor > 3) { quality = 'niedrig'; applyQuality(); toast('Grafik reduziert', 'Q schaltet zurück'); } }
-  else slowFor = 0;
+  if (quality !== 'niedrig' && state === 'run' && !manual && frameAvg > 24) {
+    slowFor += dt;
+    if (slowFor > 3) { quality = quality === 'hoch' ? 'mittel' : 'niedrig'; applyQuality(); note(`Grafik auf ${QLABEL[quality]} gestellt, damit es flüssig läuft`); slowFor = 0; frameAvg = 16; }
+  } else slowFor = 0;
 
-  const inp = state === 'menu' ? emptyInput() : readInput();
-  if (state === 'done') { inp.down = skier.speed > 3; inp.shift = false; }
+  const inp = state === 'menu' ? emptyInput() : controls.read();
+  if (state === 'menu') controls.read(); // Controller-Knöpfe auch im Menü
+  if (state === 'done') { inp.down = skier.speed > 3; inp.shift = false; inp.steer = 0; inp.jump = false; }
   acc += dt;
   const prevZ = skier.pos.z;
-  while (acc >= STEP) { skier.step(STEP, inp); acc -= STEP; }
+  if (state !== 'menu') {
+    while (acc >= STEP) {
+      if (tunnel.active) tunnel.update(STEP, skier, inp, time);
+      else { skier.step(STEP, inp); tunnel.tryEnter(skier); }
+      acc -= STEP;
+    }
+  } else acc = 0;
+  if (!tunnel.active) tunnel.update(dt, skier, inp, time); // Wasserfall, Licht ausblenden
   handleEvents();
-  raceLogic(dt, prevZ);
-  if (skier.pos.z > Z_MAX - 15 || skier.pos.x < X_MIN + 10 || skier.pos.x > X_MAX - 10) respawn();
-  maxV = Math.max(maxV, state === 'race' ? skier.speed : 0);
+  runLogic(dt, prevZ);
+  if (state !== 'menu' && !tunnel.active && (skier.pos.z > Z_MAX - 15 || skier.pos.x < X_MIN + 10 || skier.pos.x > X_MAX - 10)) {
+    if (!ev && skier.pos.z > Z_MAX - 15) { placeAtStart(); skier.speed = 0; note('Zurück am Start'); }
+    else respawn();
+  }
+  if (state === 'run') maxV = Math.max(maxV, skier.speed);
 
-  // Fahrer ausrichten
+  // Fahrer
   alignN.lerp(skier.onGround ? skier.normal : tmpV.set(0, 1, 0), Math.min(1, dt * 10)).normalize();
   skier.orientation(tmpQ, alignN);
   rider.root.position.copy(skier.pos);
   rider.root.quaternion.slerp(tmpQ, skier.onGround ? Math.min(1, dt * 18) : 1);
   rider.pose(skier.onGround ? Math.max(skier.tuck, skier.charge * 0.8) : skier.tuck * 0.6, !skier.onGround && inp.shift ? 1 : 0, skier.landSquash, skier.crashT, time, skier.steerSm);
+  rider.root.visible = state !== 'menu';
   recordGhost(dt);
   updateGhost();
 
   // Effekte
-  if (skier.onGround && skier.speed > 3 && !skier.frozen) {
+  if (skier.onGround && skier.speed > 3 && !skier.frozen && !tunnel.active && state !== 'menu') {
     const amount = skier.carve * 0.8 + skier.skid * 1.2 + (skier.crashed ? 1 : 0);
     const n = Math.floor(amount * skier.speed * dt * 14 + Math.random());
     if (n > 0) {
@@ -342,43 +710,60 @@ function tick(dt: number, render: boolean) {
   }
   if (skier.boosting && Math.random() < 0.6) spray.emit(skier.pos, emitV.copy(skier.vel).multiplyScalar(-0.1).setY(1), 1, 2, 0.18);
   spray.update(dt);
-  trails.update(skier.pos, skier.heading, skier.onGround && !skier.crashed && !skier.frozen, skier.skid);
+  trails.update(skier.pos, skier.heading, skier.onGround && !skier.crashed && !skier.frozen && !tunnel.active && state !== 'menu', skier.skid);
   updateCamera(dt, time);
+  snow.points.visible = quality !== 'niedrig' && tunnel.darkness < 0.5;
   snow.update(dt, camera.position, time);
-  speedLines.update(dt, skier.speed * 3.6, skier.boosting);
-  sound.update(skier.speed, skier.carve, skier.skid, skier.onGround);
+  speedLines.update(dt, state === 'menu' ? 0 : skier.speed * 3.6, skier.boosting);
+  sound.update(state === 'menu' ? 0 : skier.speed, skier.carve, skier.skid, skier.onGround);
 
-  // Sonne folgt dem Fahrer, damit die Schattenkarte scharf bleibt
-  sun.position.copy(skier.pos).addScaledVector(SUN_DIR, 150);
-  sun.target.position.copy(skier.pos);
+  // Licht: Sonne folgt dem Fahrer (scharfe Schatten), im Stollen wird's dunkel
+  const focus = state === 'menu' ? camera.position : skier.pos;
+  sun.position.copy(focus).addScaledVector(SUN_DIR, 150);
+  sun.target.position.copy(focus);
+  const dk = tunnel.darkness;
+  sun.intensity = 2.4 * (1 - dk * 0.97);
+  hemi.intensity = 0.55 * (1 - dk * 0.9);
+  scene.environmentIntensity = 0.55 * (1 - dk * 0.85);
+  post.grade.uniforms.uDark.value = dk;
 
   // HUD
-  $('time').textContent = fmt(state === 'race' || state === 'done' ? raceT + penalty : 0);
-  $('sub').textContent = `Tor ${gateIdx}/${gates.length}${penalty > 0 ? ` · +${penalty.toFixed(0)} s` : ''}`;
-  $('kmh').textContent = String(Math.round(skier.speed * 3.6));
-  $('pts').textContent = points.toLocaleString('de-CH');
-  $('boostfill').style.width = `${Math.round(skier.boost * 100)}%`;
-  $('boostbox').classList.toggle('full', skier.boost > 0.98);
-  const ch = $('charge');
-  ch.style.opacity = skier.charge > 0.02 ? '1' : '0';
-  (ch.firstElementChild as HTMLElement).style.width = `${skier.charge * 100}%`;
-  if (splitTimer > 0) { splitTimer -= dt; if (splitTimer <= 0) $('split').classList.remove('show'); }
+  if (state !== 'menu') {
+    const tShow = state === 'run' || state === 'done' ? raceT + penalty : 0;
+    $('time').textContent = fmt(tShow);
+    $('sub').textContent = !ev ? (tunnel.active ? 'Im Stollen …' : 'Tricks bringen Münzen')
+      : ev.gatePenalty > 0 ? `Tor ${gateIdx}/${gates.length}${penalty > 0 ? `, +${nf(penalty)} s` : ''}`
+      : ev.kind === 'bigair' ? `Gold ab ${nf(ev.medals[2])}` : `Gold ab ${nf(ev.medals[2])} Pkt`;
+    $('kmh').textContent = String(Math.round(skier.speed * 3.6));
+    $('pts').textContent = nf(ev?.kind === 'bigair' ? bestTrick : points);
+    $('boostfill').style.width = `${Math.round(skier.boost * 100)}%`;
+    $('boostbox').classList.toggle('full', skier.boost > 0.98);
+    $('boostlbl').textContent = skier.boost > 0.98 ? 'Boost voll' : 'Boost lädt mit Tricks';
+    const ch = $('charge');
+    ch.style.opacity = skier.charge > 0.02 ? '1' : '0';
+    (ch.firstElementChild as HTMLElement).style.width = `${skier.charge * 100}%`;
+    if (splitTimer > 0) { splitTimer -= dt; if (splitTimer <= 0) $('split').classList.remove('show'); }
+  }
 
-  if (render) renderer.render(scene, camera);
+  if (render) post.render(scene, camera);
 }
 
-applyQuality();
-placeAtStart();
-requestAnimationFrame(frame);
+init().catch((e) => console.error(e));
+
 // für automatisierte Tests
 (window as unknown as { __pl: unknown }).__pl = {
-  skier, keys, startRace,
+  skier, profile, controls,
+  get keys() { return controls.keys; },
+  get tunnel() { return tunnel; },
   get state() { return state; },
-  /** Testhilfe: Zeit in festen Schritten vorspulen, dann ein Bild rendern. */
+  get ready() { return !!tunnel; },
+  startRun: (i: number | null) => startRun(i === null ? null : CAREER[i]),
+  openPanel, toMenu,
+  setQuality(q: Quality) { quality = q; applyQuality(); },
   advance(sec: number, fn?: (s: Skier, k: Set<string>) => void) {
     manual = true;
     const n = Math.round(sec * 60);
-    for (let i = 0; i < n; i++) { fn?.(skier, keys); tick(1 / 60, i === n - 1); }
+    for (let i = 0; i < n; i++) { fn?.(skier, controls.keys); tick(1 / 60, i === n - 1); }
   },
   resume() { manual = false; },
 };

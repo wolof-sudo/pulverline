@@ -13,9 +13,8 @@ const errs = [];
 page.on('console', (m) => { if (m.type() === 'error') errs.push(m.text()); else if (m.text().startsWith('#')) console.log(m.text()); });
 page.on('pageerror', (e) => errs.push('pageerror: ' + e.message));
 await page.goto(url, { waitUntil: 'domcontentloaded' });
-await new Promise(r => setTimeout(r, 2500));
-await page.click('#startBtn');
-await page.evaluate(() => window.__pl.advance(3.5));
+await page.waitForFunction(() => window.__pl?.ready, { timeout: 120000 });
+await page.evaluate(() => { window.__pl.startRun(null); window.__pl.advance(1); });
 // Szenen: [name, z, Versatz, Tempo, Tasten am Boden, Tasten in der Luft, Zeitpunkte]
 const scenes = [
   ['kicker', 150, 0, 21, ['ArrowUp'], ['ShiftLeft'], [1.6, 2.0, 2.5, 3.2, 4.2]],

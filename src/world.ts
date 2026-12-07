@@ -200,6 +200,26 @@ export const rocks: Rock[] = [];
       trees.push({ x, z, y: baseHeight(x, z), s, r: 0.55 * s });
     }
   }
+  // Versteck für den alten Stollen (Easter Egg, siehe tunnel.ts): dichter Baumriegel mit einer schmalen Lücke
+  {
+    const ez = 648, e0 = PISTE_HALF + 6;
+    const ex = pathX(ez) - e0;
+    // Richtung, aus der man kommt (von der Piste her)
+    const ax = (pathX(ez - 12) - (PISTE_HALF + 0)) - ex, az = -12;
+    const al = Math.hypot(ax, az);
+    const ux = ax / al, uz = az / al;
+    for (let j = 0; j < 70; j++) {
+      const a = R() * Math.PI * 2, r = 3.5 + R() * 13;
+      const x = ex + Math.cos(a) * r, z = ez + Math.sin(a) * r;
+      if (Math.abs(x - pathX(z)) < PISTE_HALF + 1.5) continue;
+      // Gasse frei lassen
+      const px = x - ex, pz = z - ez;
+      const along = px * ux + pz * uz, side = Math.abs(px * uz - pz * ux);
+      if (along > -2 && side < 2.6) continue;
+      const s = 0.8 + R() * 0.6;
+      trees.push({ x, z, y: baseHeight(x, z), s, r: 0.55 * s });
+    }
+  }
   for (let i = 0; i < 4000 && rocks.length < 520; i++) {
     const z = Z_MIN + R() * (Z_MAX - Z_MIN);
     const x = X_MIN + R() * (X_MAX - X_MIN);

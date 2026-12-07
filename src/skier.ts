@@ -1,7 +1,7 @@
 // Eigenes, einfaches Fahrmodell (keine echte Ski-Simulation, absichtlich arcadig).
 // Idee: Der Hang zieht, die Kante hält seitlich und lenkt das Tempo in Fahrtrichtung um.
 import * as THREE from 'three';
-import { groundHeight, groundNormal, hitTree } from './world';
+import { groundHeight, groundNormal, hitTree, pathX, PISTE_HALF } from './world';
 
 export interface Input {
   steer: number;      // -1 links … +1 rechts
@@ -36,7 +36,9 @@ export const TUNING = {
   boostAccel: 8.5,
   boostDrain: 0.28,   // Anteil pro Sekunde
   landTol: 0.95,      // rad (~54°) Toleranz beim Landen
+  offDrag: 1.1,       // zusätzliche Bremsung im Tiefschnee neben der Piste (m/s²)
 };
+export type Tuning = typeof TUNING;
 
 const UP = new THREE.Vector3(0, 1, 0);
 const wrapPi = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -67,6 +69,9 @@ export class Skier {
   speed = 0;
   private prevJump = false;
   events: SkierEvent[] = [];
+  tune: Tuning = { ...TUNING };
+  /** true = Bewegung wird von aussen gesteuert (Stollen) */
+  external = false;
 
   private f = new THREE.Vector3();
   private s = new THREE.Vector3();
@@ -87,6 +92,7 @@ export class Skier {
 
   step(dt: number, inp: Input) {
     if (this.frozen) { this.speed = 0; return; }
+    if (this.external) return;
     if (this.onGround) this.ground(dt, inp); else this.air(dt, inp);
     this.speed = this.vel.length();
     this.steerSm += (inp.steer - this.steerSm) * Math.min(1, dt * 8);
@@ -94,7 +100,7 @@ export class Skier {
   }
 
   private ground(dt: number, inp: Input) {
-    const T = TUNING;
+    const T = this.tune;
     const n = groundNormal(this.pos.x, this.pos.z, this.normal);
     const crashed = this.crashT > 0;
     if (crashed) {
@@ -140,6 +146,7 @@ export class Skier {
     let decel = T.mu * T.g * Math.max(0.3, n.y) + (tuck ? T.dragTuck : T.drag) * sp * sp;
     if (brake) decel += T.brakeDecel;
     if (crashed) decel += 6;
+    if (Math.abs(this.pos.x - pathX(this.pos.z)) > PISTE_HALF + 2) decel += T.offDrag;
     if (sp > 1e-4) {
       const k = Math.max(0, sp - decel * dt) / sp;
       vf *= k; vs *= k;
@@ -212,7 +219,7 @@ export class Skier {
   }
 
   private air(dt: number, inp: Input) {
-    const T = TUNING;
+    const T = this.tune;
     this.airTime += dt;
     this.vel.y -= T.g * dt;
     const sp = this.vel.length();
@@ -240,7 +247,7 @@ export class Skier {
   }
 
   private land() {
-    const T = TUNING;
+    const T = this.tune;
     const n = groundNormal(this.pos.x, this.pos.z, this.normal);
     this.onGround = true;
     const impact = Math.max(0, -this.vel.dot(n));
