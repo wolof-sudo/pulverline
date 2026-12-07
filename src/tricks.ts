@@ -1,5 +1,5 @@
 // Trick-Wertung. Eigene Tabelle, bewusst einfach: Drehung, Flips, Grab, saubere Landung.
-export interface LandInfo { spin: number; flips: number; flipDir: number; grab: number; air: number; quality: number; switchLand: boolean; }
+export interface LandInfo { spin: number; flips: number; flipDir: number; grab: number; air: number; quality: number; switchLand: boolean; sketchy?: boolean; }
 export interface TrickResult { name: string; points: number; tags: string[]; }
 
 const SPIN_PTS: Record<number, number> = { 0: 0, 180: 300, 360: 900, 540: 1800, 720: 3000, 900: 4500, 1080: 6500, 1260: 9000 };
@@ -30,6 +30,7 @@ export class TrickScorer {
     let mult = 1;
     if (grabbed && pts > 0) mult *= 1 + Math.min(0.6, l.grab * 0.5);
     if (l.quality > 0.65) { mult *= 1.2; tags.push('Sauber'); }
+    if (l.sketchy) { mult *= 0.5; tags.push('Wackelig'); }
     if (l.switchLand && l.spin % 360 === 180) { mult *= 1.1; tags.push('Switch'); }
     const name = parts.join(' ');
     const reps = this.recent.filter((r) => r === name).length;

@@ -40,6 +40,7 @@ export function toonify(root: THREE.Object3D) {
           emissiveIntensity: s.emissiveIntensity, gradientMap, fog: s.fog,
         });
         t.onBeforeCompile = s.onBeforeCompile;
+        t.customProgramCacheKey = s.customProgramCacheKey;
         t.userData = s.userData;
         n = t;
         cache.set(m, n);

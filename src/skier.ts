@@ -15,8 +15,9 @@ export const emptyInput = (): Input => ({ steer: 0, up: false, down: false, jump
 
 export type SkierEvent =
   | { type: 'takeoff'; speed: number }
-  | { type: 'land'; spin: number; flips: number; flipDir: number; grab: number; air: number; quality: number; switchLand: boolean; impact: number }
-  | { type: 'crash'; reason: 'landing' | 'tree' };
+  | { type: 'land'; spin: number; flips: number; flipDir: number; grab: number; air: number; quality: number; switchLand: boolean; impact: number; sketchy?: boolean }
+  | { type: 'crash'; reason: 'landing' | 'tree' }
+  | { type: 'bump' };
 
 export const TUNING = {
   g: 9.81,
@@ -131,10 +132,16 @@ export class Skier {
     const brake = inp.down && !crashed;
     const tuck = inp.up && !crashed && !brake;
     this.tuck += ((tuck ? 1 : 0) - this.tuck) * Math.min(1, dt * 6);
-    this.skid += ((brake ? 1 : 0) - this.skid) * Math.min(1, dt * 8);
+    // Rutschen: Bremsen, oder wenn die Kante bei hartem Schwung nicht mehr hält
+    const sp0 = Math.hypot(vf, vs);
+    const slip = Math.abs(vs) / Math.max(sp0, 1);
+    const skidTarget = brake ? 1 : crashed ? 0 : Math.min(0.7, Math.max(0, (slip - 0.15) * 3));
+    this.skid += (skidTarget - this.skid) * Math.min(1, dt * 8);
 
-    // Kante: seitlichen Rutsch abbauen und (beim Carven) nach vorne umlenken
-    const grip = crashed ? 2 : brake ? T.gripBrake : tuck ? T.gripTuck : T.gripCarve;
+    // Kante: seitlichen Rutsch abbauen und (beim Carven) nach vorne umlenken.
+    // Bei hohem Tempo hält die Kante etwas weniger: man muss früher einlenken.
+    const gripSpeed = Math.min(1, Math.max(0.6, 1.2 - sp0 / 45));
+    const grip = (crashed ? 2 : brake ? T.gripBrake : tuck ? T.gripTuck : T.gripCarve) * (brake || crashed ? 1 : gripSpeed);
     const newVs = vs * Math.exp(-grip * dt);
     const removed = Math.abs(vs) - Math.abs(newVs);
     // Energie bleibt erhalten: der abgebaute Seitenanteil geht (fast) verlustfrei nach vorne
@@ -205,6 +212,17 @@ export class Skier {
     this.pos.x = t.x + (dx / d) * (t.r + 0.5);
     this.pos.z = t.z + (dz / d) * (t.r + 0.5);
     this.pos.y = Math.max(this.pos.y, groundHeight(this.pos.x, this.pos.z));
+    // Streifschuss: nur abprallen statt stürzen
+    const nx = dx / d, nz = dz / d;
+    const hsp = Math.hypot(this.vel.x, this.vel.z);
+    const into = hsp > 0.5 ? -(this.vel.x * nx + this.vel.z * nz) / hsp : 1;
+    if (into < 0.45) {
+      const vn = this.vel.x * nx + this.vel.z * nz;
+      if (vn < 0) { this.vel.x -= vn * nx; this.vel.z -= vn * nz; }
+      this.vel.x *= 0.8; this.vel.z *= 0.8;
+      this.events.push({ type: 'bump' });
+      return;
+    }
     this.crash('tree');
   }
 
@@ -261,20 +279,23 @@ export class Skier {
     const switchLand = yawRes > Math.PI / 2;
     if (switchLand) yawRes = Math.PI - yawRes;
     const pitchRes = Math.abs(wrapPi(this.airPitch));
-    const ok = pitchRes < T.landTol && yawRes < T.landTol;
-    const quality = 1 - Math.max(pitchRes, yawRes) / T.landTol;
-    if (!ok) {
+    const worst = Math.max(pitchRes, yawRes);
+    const sketchy = worst >= T.landTol;
+    const quality = sketchy ? 0 : 1 - worst / T.landTol;
+    if (worst >= T.landTol * 1.45) {
       this.crash('landing');
       return;
     }
+    // knapp daneben: wackelige Landung, kostet Tempo, aber kein Sturz
+    if (sketchy) this.vel.multiplyScalar(0.7);
     // verzeihend: automatisch in Fahrtrichtung ausrichten
     this.heading = velYaw;
     const spin = Math.round(Math.abs(this.airYaw) / Math.PI) * 180;
     const flips = Math.round(Math.abs(this.airPitch) / (Math.PI * 2));
-    this.landSquash = Math.min(1, 0.3 + impact / 10);
+    this.landSquash = sketchy ? 1 : Math.min(1, 0.3 + impact / 10);
     this.events.push({
       type: 'land', spin, flips, flipDir: Math.sign(this.airPitch), grab: this.grabTime,
-      air: this.airTime, quality, switchLand, impact,
+      air: this.airTime, quality, switchLand, impact, sketchy,
     });
     this.airYaw = 0; this.airPitch = 0;
   }

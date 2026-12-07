@@ -95,10 +95,11 @@ async function init() {
   atmos = new Atmosphere(scene);
   hemi = atmos.hemi; sun = atmos.sun;
   fogBase = (scene.fog as THREE.FogExp2).density;
-  const tmat = terrainMaterial();
+  const tmat = terrainMaterial(true);
+  const farMat = terrainMaterial(false, tmat);
   scene.add(makeTerrain(tmat, isTouch ? 4 : 3.5));
   await step(40, 'Setze Bäume und Felsen …');
-  const far = makeFarMountains(tmat);
+  const far = makeFarMountains(farMat);
   const treesG = makeTrees(isTouch ? 0.7 : 1);
   const rocksM = makeRocks();
   scene.add(far, treesG, rocksM);
@@ -147,9 +148,10 @@ async function init() {
   requestAnimationFrame(frame);
 }
 
+const _sr = new THREE.Vector3(), _su = new THREE.Vector3(), _sf = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
 function applyQuality() {
   const dpr = window.devicePixelRatio || 1;
-  const pr = quality === 'hoch' ? Math.min(dpr, 2) : quality === 'mittel' ? Math.min(dpr, 1.5) : Math.min(dpr, 1);
+  const pr = quality === 'hoch' ? Math.min(dpr, 2) : quality === 'mittel' ? Math.min(dpr, 1.75) : Math.min(dpr, 1.25);
   renderer.setPixelRatio(pr);
   const shadows = quality !== 'niedrig';
   if (renderer.shadowMap.enabled !== shadows) {
@@ -159,7 +161,7 @@ function applyQuality() {
       if (m) (Array.isArray(m) ? m : [m]).forEach((x) => (x.needsUpdate = true));
     });
   }
-  const sz = quality === 'hoch' ? 2048 : 1024;
+  const sz = quality === 'hoch' ? 4096 : 2048;
   if (sun.shadow.mapSize.x !== sz) {
     sun.shadow.mapSize.set(sz, sz);
     sun.shadow.map?.dispose(); sun.shadow.map = null;
@@ -632,6 +634,9 @@ function handleEvents() {
       spray.emit(skier.pos, emitV.copy(skier.vel).multiplyScalar(0.3).setY(2), 5, 90, 0.5);
       sound.thump(0.9);
       toast(e.reason === 'tree' ? 'Baum!' : 'Sturz', 'gleich geht\'s weiter', true);
+    } else if (e.type === 'bump') {
+      sound.thump(0.5);
+      spray.emit(skier.pos, emitV.set(0, 1.5, 0), 3, 25, 0.3);
     }
   }
   skier.events.length = 0;
@@ -765,8 +770,15 @@ function tick(dt: number, render: boolean) {
 
   // Licht: Sonne folgt dem Fahrer (scharfe Schatten), im Stollen wird's dunkel
   const focus = state === 'menu' ? camera.position : skier.pos;
-  sun.position.copy(focus).addScaledVector(SUN_DIR, 150);
-  sun.target.position.copy(focus);
+  // auf Schatten-Texel einrasten: sonst flimmern Schattenkanten bei jeder Bewegung
+  {
+    const texel = (sun.shadow.camera.right - sun.shadow.camera.left) / sun.shadow.mapSize.x;
+    _sr.crossVectors(_up, SUN_DIR).normalize(); _su.crossVectors(SUN_DIR, _sr);
+    const a = Math.round(focus.dot(_sr) / texel) * texel, b = Math.round(focus.dot(_su) / texel) * texel, c = focus.dot(SUN_DIR);
+    _sf.copy(_sr).multiplyScalar(a).addScaledVector(_su, b).addScaledVector(SUN_DIR, c);
+  }
+  sun.position.copy(_sf).addScaledVector(SUN_DIR, 150);
+  sun.target.position.copy(_sf);
   const dk = tunnel.darkness;
   atmos.update(dt);
   sun.intensity *= 1 - dk * 0.97;

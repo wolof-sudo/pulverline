@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { gradientMap, softGradient } from './toon';
-import { X_MIN, X_MAX, Z_MIN, Z_MAX, PISTE_HALF, baseHeight, baseNormal, pathX, trees, rocks, rng } from './world';
+import { X_MIN, X_MAX, Z_MIN, Z_MAX, PISTE_HALF, baseHeight, pathX, trees, rocks, rng } from './world';
 
 export const SUN_DIR = new THREE.Vector3(-0.42, 0.72, 0.55).normalize(); // wird vom Tageslauf laufend gesetzt
 export const SKY = { top: new THREE.Color(0x2b86f0), horizon: new THREE.Color(0xbfe4ff), fog: new THREE.Color(0xcfe6fa) };
@@ -88,7 +88,7 @@ export class Atmosphere {
     this.sun.shadow.mapSize.set(2048, 2048);
     const c = this.sun.shadow.camera;
     c.left = -50; c.right = 50; c.top = 50; c.bottom = -50; c.near = 1; c.far = 360;
-    this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.06;
+    this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.12;
     scene.add(this.hemi, this.sun, this.sun.target);
     this.update(0);
   }
@@ -147,23 +147,49 @@ export function makeLamps() {
 
 // ---------- Gelände ----------
 /** Material mit Vertex-Farben und Flat Shading; schneidet Löcher für die Stollen-Mündungen aus. */
-export function terrainMaterial() {
-  const mat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: softGradient });
-  const uniforms = {
+function glc(c: THREE.Color) { return `vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)})`; }
+
+/**
+ * Gelände-Material. paint=true: Farben (Piste, Tiefschnee, Fels) werden pro Pixel im Shader
+ * gemalt, mit geglätteten Kanten. Vorher kamen sie pro Dreieck und ergaben Treppenstufen.
+ */
+export function terrainMaterial(paint = false, shared?: THREE.Material) {
+  const mat = new THREE.MeshToonMaterial({ vertexColors: !paint, gradientMap: softGradient });
+  const uniforms = (shared?.userData.uniforms as Record<string, { value: THREE.Vector4 }>) ?? {
     uHole: { value: new THREE.Vector4(0, -9999, 0, 0) },
     uHole2: { value: new THREE.Vector4(0, -9999, 0, 0) },
     uHole3: { value: new THREE.Vector4(0, -9999, 0, 0) },
   };
   mat.userData.uniforms = uniforms;
+  mat.customProgramCacheKey = () => (paint ? 'terrain-paint' : 'terrain-faces');
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
-      .replace('#include <fog_vertex>', '#include <fog_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos; uniform vec4 uHole, uHole2, uHole3;')
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying vec3 vWN;')
+      .replace('#include <fog_vertex>', '#include <fog_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWN = normalize(mat3(modelMatrix) * objectNormal);');
+    let frag = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+        varying vec3 vWPos; varying vec3 vWN; uniform vec4 uHole, uHole2, uHole3;
+        float aastep(float t, float v) { float w = max(fwidth(v) * 0.8, 1e-4); return smoothstep(t - w, t + w, v); }
+        float pathXg(float z) { return 34.0 * sin(z * 0.0062 + 0.4) + 17.0 * sin(z * 0.0151 + 1.3) - 25.0; }`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
         if (distance(vWPos, uHole.xyz) < uHole.w || distance(vWPos, uHole2.xyz) < uHole2.w || distance(vWPos, uHole3.xyz) < uHole3.w) discard;`);
+    if (paint) {
+      frag = frag.replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          float x = vWPos.x, z = vWPos.z;
+          float ny = normalize(vWN).y;
+          float blob = sin(x * 0.045 + sin(z * 0.03) * 2.0) * cos(z * 0.04 + x * 0.01);
+          float rock = aastep(0.0, (0.62 + blob * 0.08) - ny);
+          vec3 rockCol = mix(mix(${glc(C.rock)}, ${glc(C.rockTop)}, aastep(0.5, ny)), ${glc(C.rock2)}, aastep(0.2, blob));
+          float piste = 1.0 - aastep(0.0, abs(x - pathXg(z)) - ${PISTE_HALF.toFixed(1)});
+          vec3 pisteCol = mix(${glc(C.piste2)}, ${glc(C.piste)}, aastep(0.0, sin(z * 3.14159265 / 9.0)));
+          vec3 snowCol = mix(${glc(C.shadeSnow)}, ${glc(C.powder)}, aastep(0.86, ny));
+          vec3 col = mix(mix(snowCol, pisteCol, piste), rockCol, rock);
+          diffuseColor.rgb *= col;
+        }`);
+    }
+    sh.fragmentShader = frag;
   };
   return mat;
 }
@@ -208,20 +234,7 @@ export function makeTerrain(mat: THREE.Material, step = 3.5) {
     pos.setXYZ(i, x, baseHeight(x, z), z);
   }
   geo.deleteAttribute('uv');
-  geo = geo.toNonIndexed();
-  colorFaces(geo, (x, _y, z, _ny, out) => {
-    // glatte Normale statt Dreiecks-Normale: keine Zebra-Streifen an der Fels-Grenze
-    const ny = baseNormal(x, z).y;
-    const e = Math.abs(x - pathX(z)) - PISTE_HALF;
-    const j = (hash(x, z) - 0.5) * 0.035;
-    const blob = Math.sin(x * 0.045 + Math.sin(z * 0.03) * 2) * Math.cos(z * 0.04 + x * 0.01);
-    const rockT = ny < 0.62 + blob * 0.08;
-    if (rockT) out.copy(blob > 0.2 ? C.rock2 : ny > 0.5 ? C.rockTop : C.rock);
-    else if (e < 0) out.copy(Math.floor(z / 9) % 2 === 0 ? C.piste : C.piste2); // gewalzte Bahnen
-    else out.copy(ny > 0.86 ? C.powder : C.shadeSnow);
-    void j;
-  });
-  geo = finalize(geo);
+  geo.computeVertexNormals();
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   return mesh;
