@@ -1,6 +1,7 @@
 // Fahrerfigur: Gelenke mit einfacher 2-Knochen-IK (Hüfte-Knie-Fuss, Schulter-Ellbogen-Hand).
 // Ursprung = zwischen den Füssen, Blick nach +z. Ski- und Snowboard-Haltung.
 import * as THREE from 'three';
+import { gradientMap } from './toon';
 
 export interface RiderColors { jacket: number; pants: number; helmet: number; skis: number; }
 export const DEFAULT_COLORS: RiderColors = { jacket: 0x2546c9, pants: 0x1b2233, helmet: 0xf4f4f4, skis: 0xff6a2b };
@@ -42,8 +43,8 @@ function solve(s: THREE.Vector3, e: THREE.Vector3, l1: number, l2: number, pole:
 export class RiderModel {
   root = new THREE.Group();
   private fig = new THREE.Group();   // ganze Figur, für Sturz-Purzeln
-  private mats: THREE.MeshStandardMaterial[] = [];
-  private paint: Record<'jacket' | 'pants' | 'helmet' | 'ski' | 'goggle', THREE.MeshStandardMaterial>;
+  private mats: THREE.MeshToonMaterial[] = [];
+  private paint: Record<'jacket' | 'pants' | 'helmet' | 'ski' | 'goggle', THREE.MeshToonMaterial>;
   private skis = new THREE.Group();
   private board: THREE.Mesh;
   private isBoard = false;
@@ -52,7 +53,8 @@ export class RiderModel {
 
   constructor(c: RiderColors = DEFAULT_COLORS, ghost = false) {
     const mat = (color: number, rough = 0.75, metal = 0) => {
-      const m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, flatShading: true });
+      void rough; void metal;
+      const m = new THREE.MeshToonMaterial({ color, gradientMap });
       if (ghost) { m.transparent = true; m.opacity = 0.3; m.depthWrite = false; }
       this.mats.push(m);
       return m;
@@ -119,7 +121,7 @@ export class RiderModel {
     face.position.set(0, -0.03, 0.05);
     const gog = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.065, 16, 1, true, -1.1, 2.2), goggle);
     gog.rotation.y = 0; gog.position.set(0, 0.0, 0.015);
-    (gog.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
+    (gog.material as THREE.MeshToonMaterial).side = THREE.DoubleSide;
     const strap = new THREE.Mesh(new THREE.CylinderGeometry(0.128, 0.128, 0.04, 16, 1, true), dark);
     const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.08, 12), jacket);
     collar.position.y = -0.14;

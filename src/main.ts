@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { Skier, emptyInput } from './skier';
 import { gates, pathX, pathYaw, FINISH_Z, START_Z, groundHeight, Z_MAX, X_MIN, X_MAX } from './world';
 import { makeMarkers, makeKickers, makeGates, makeArch, type GateView } from './scenery';
-import { setupSky, terrainMaterial, makeTerrain, makeFarMountains, makeTrees, makeRocks, SUN_DIR } from './stylized';
+import { Atmosphere, makeLamps, terrainMaterial, makeTerrain, makeFarMountains, makeTrees, makeRocks, SUN_DIR } from './stylized';
+import { toonify, addOutlines } from './toon';
 import { Post } from './post';
 import { Controls, type Device } from './input';
 import {
@@ -82,28 +83,37 @@ let gateViews: GateView[] = [];
 let hemi: THREE.HemisphereLight, sun: THREE.DirectionalLight;
 let snow: Snowfall, spray: Spray, trails: Trails;
 const speedLines = new SpeedLines($<HTMLCanvasElement>('speed'));
-let fogBase = 0.00042;
+let fogBase = 0.00026;
+let atmos: Atmosphere;
+const outlined: THREE.Object3D[] = [];
 
 // ---------- Laden ----------
 async function init() {
   const bar = $('loadbar').firstElementChild as HTMLElement;
   const step = async (f: number, txt: string) => { bar.style.width = `${f}%`; $('loadtxt').textContent = txt; await new Promise((r) => setTimeout(r, 16)); };
   await step(10, 'Baue den Berg …');
-  ({ hemi, sun } = setupSky(scene));
+  atmos = new Atmosphere(scene);
+  hemi = atmos.hemi; sun = atmos.sun;
   fogBase = (scene.fog as THREE.FogExp2).density;
   const tmat = terrainMaterial();
   scene.add(makeTerrain(tmat, isTouch ? 4 : 3.5));
   await step(40, 'Setze Bäume und Felsen …');
-  scene.add(makeFarMountains(tmat));
-  scene.add(makeTrees(isTouch ? 0.7 : 1));
-  scene.add(makeRocks());
+  const far = makeFarMountains(tmat);
+  const treesG = makeTrees(isTouch ? 0.7 : 1);
+  const rocksM = makeRocks();
+  scene.add(far, treesG, rocksM);
+  const lamps = makeLamps();
+  atmos.lamps = lamps.mat;
+  scene.add(lamps.group);
   await step(70, 'Stecke die Tore …');
-  const kickMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9 });
-  scene.add(makeMarkers(), makeKickers(kickMat));
+  const kickMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
+  const markers = makeMarkers(), kickersG = makeKickers(kickMat);
+  scene.add(markers, kickersG);
   gateViews = makeGates();
   gateViews.forEach((g) => scene.add(g.group));
-  scene.add(makeArch(START_Z, 'PULVERLINE', 'START', '#10233f'));
-  scene.add(makeArch(FINISH_Z, 'ZIEL', 'PULVERLINE', '#d52b1e'));
+  const arch1 = makeArch(START_Z, 'PULVERLINE', 'START', '#10233f'), arch2 = makeArch(FINISH_Z, 'ZIEL', 'PULVERLINE', '#d52b1e');
+  scene.add(arch1, arch2);
+  outlined.push(treesG, rocksM, markers, kickersG, arch1, arch2, lamps.group, ...gateViews.map((g) => g.group));
 
   tunnel = new Tunnel();
   scene.add(tunnel.group);
@@ -117,6 +127,12 @@ async function init() {
   snow = new Snowfall(); scene.add(snow.points);
   trails = new Trails(); scene.add(trails.group);
   scene.add(rider.root, ghostModel.root);
+  // gezeichneter Look: Toon-Licht überall, Umrisse an Objekten
+  toonify(scene);
+  addOutlines(far, 1.6);
+  for (const o of outlined) addOutlines(o, 1);
+  addOutlines(tunnel.group, 1, (m) => !(m.geometry as THREE.BufferGeometry).type.startsWith('Tube'));
+  addOutlines(rider.root, 1.2);
 
   post = new Post(renderer, scene, camera);
   bar.style.width = '100%';
@@ -752,8 +768,9 @@ function tick(dt: number, render: boolean) {
   sun.position.copy(focus).addScaledVector(SUN_DIR, 150);
   sun.target.position.copy(focus);
   const dk = tunnel.darkness;
-  sun.intensity = 2.1 * (1 - dk * 0.97);
-  hemi.intensity = 1.45 * (1 - dk * 0.9);
+  atmos.update(dt);
+  sun.intensity *= 1 - dk * 0.97;
+  hemi.intensity *= 1 - dk * 0.9;
   post.grade.uniforms.uDark.value = dk;
 
   // HUD
@@ -784,6 +801,7 @@ init().catch((e) => { console.error(e); showFatal(`Fehler beim Start: ${e?.messa
   skier, profile, controls,
   get keys() { return controls.keys; },
   get tunnel() { return tunnel; },
+  get atmos() { return atmos; },
   get state() { return state; },
   get ready() { return !!tunnel; },
   startRun: (i: number | null) => startRun(i === null ? null : CAREER[i]),

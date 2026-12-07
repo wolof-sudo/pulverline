@@ -105,12 +105,63 @@ export class Tunnel {
     const ent = curves.common.getPoint(0), t0 = curves.common.getTangent(0);
     const portal = new THREE.Group();
     const pq = new THREE.Quaternion().setFromAxisAngle(UP, Math.atan2(t0.x, t0.z));
-    const beam = (w: number, h: number, d: number, x: number, y: number, rz = 0) => {
-      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), woodMat);
-      b.position.set(x, y, 0); b.rotation.z = rz; b.castShadow = true; portal.add(b);
+    const box = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material, rx = 0, ry = 0, rz = 0) => {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      b.position.set(x, y, z); b.rotation.set(rx, ry, rz); b.castShadow = true; b.receiveShadow = true; portal.add(b);
+      return b;
     };
-    beam(0.4, 4.2, 0.4, -2.1, 2.1); beam(0.4, 4.0, 0.4, 2.1, 2.0, 0.06); beam(5.2, 0.45, 0.45, 0, 4.1, -0.05);
-    beam(3.0, 0.3, 0.2, 0.3, 1.6, 0.6); // schräges Brett: "gesperrt"
+    // Felsnase, in die der Stollen getrieben wurde: zwei Wangen und ein Dach mit Öffnung
+    const rockMat2 = new THREE.MeshStandardMaterial({ color: 0x8a8090, roughness: 1, flatShading: true });
+    const crag = (w: number, h: number, d: number, x: number, y: number, z: number) => {
+      const g = new THREE.IcosahedronGeometry(1, 1);
+      const pp = g.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < pp.count; i++) {
+        const k = 1 + (Math.sin(pp.getX(i) * 5.1 + pp.getY(i) * 3.7 + x) * 0.5 + 0.5) * 0.25;
+        pp.setXYZ(i, pp.getX(i) * w * 0.62 * k, pp.getY(i) * h * 0.6 * k, pp.getZ(i) * d * 0.6 * k);
+      }
+      g.computeVertexNormals();
+      const c = new THREE.Mesh(g, rockMat2); c.position.set(x, y, z); c.castShadow = true; c.receiveShadow = true; portal.add(c);
+    };
+    crag(3.6, 6.5, 6, -4.3, 2.6, 2.2); crag(3.8, 7, 6, 4.4, 2.8, 2.2); crag(12, 3.6, 6.5, 0, 6.3, 2.6);
+    crag(2.4, 2.2, 2.4, -5.6, 0.6, -1.2); crag(1.6, 1.3, 1.8, 5.4, 0.3, -1.4);
+    // Holzrahmen (Türstock) vorne und zwei weitere im Eingang
+    for (const z of [-0.2, 1.6, 3.4]) {
+      box(0.42, 4.4, 0.42, -2.15, 2.1, z, woodMat, 0, 0, 0.04);
+      box(0.42, 4.4, 0.42, 2.15, 2.1, z, woodMat, 0, 0, -0.04);
+      box(5.4, 0.5, 0.5, 0, 4.4, z, woodMat);
+    }
+    // Dachbretter zwischen den Rahmen
+    for (let i = -2; i <= 2; i++) box(0.5, 0.1, 3.8, i * 0.95, 4.72, 1.6, woodMat);
+    // Laterne am Sturz
+    const lampMat = new THREE.MeshStandardMaterial({ color: 0xffe0a0, emissive: 0xffb040, emissiveIntensity: 2.2 });
+    box(0.05, 0.4, 0.05, 1.3, 3.95, -0.25, woodMat);
+    box(0.28, 0.36, 0.28, 1.3, 3.6, -0.25, lampMat);
+    // Warnschild
+    const cv = document.createElement('canvas'); cv.width = 256; cv.height = 128;
+    const g2 = cv.getContext('2d')!;
+    g2.fillStyle = '#e9c46a'; g2.fillRect(0, 0, 256, 128);
+    g2.strokeStyle = '#2a1a0a'; g2.lineWidth = 10; g2.strokeRect(5, 5, 246, 118);
+    g2.fillStyle = '#2a1a0a'; g2.textAlign = 'center';
+    g2.font = 'bold 40px Archivo, sans-serif'; g2.fillText('ALTER', 128, 52); g2.fillText('STOLLEN', 128, 96);
+    const signTex = new THREE.CanvasTexture(cv); signTex.colorSpace = THREE.SRGBColorSpace;
+    const sign = box(1.5, 0.75, 0.06, -3.2, 2.2, -0.9, new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.8 }), 0, 0.25, 0.05);
+    box(0.12, 2.2, 0.12, -3.2, 1.1, -0.95, woodMat);
+    sign.renderOrder = 1;
+    // Schienen mit Schwellen, die aus dem Stollen kommen
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x5a5f6a, metalness: 0.6, roughness: 0.5 });
+    for (const x of [-0.55, 0.55]) box(0.08, 0.1, 11, x, 0.12, -2.5, railMat);
+    for (let z = -7.5; z < 3; z += 0.9) box(1.6, 0.1, 0.25, 0, 0.05, z, woodMat);
+    // umgekippte Lore und Kisten
+    const cartMat = new THREE.MeshStandardMaterial({ color: 0x6b4a3a, roughness: 0.8 });
+    const cart = new THREE.Group();
+    const cb = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.8, 1.6), cartMat); cb.position.y = 0.5; cb.castShadow = true; cart.add(cb);
+    for (const [x, z] of [[-0.55, -0.5], [0.55, -0.5], [-0.55, 0.5], [0.55, 0.5]]) {
+      const w = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.1, 10), railMat);
+      w.rotation.z = Math.PI / 2; w.position.set(x, 0.18, z); cart.add(w);
+    }
+    cart.position.set(3.4, 0.1, -3.5); cart.rotation.set(0, 0.6, 1.25);
+    portal.add(cart);
+    box(0.9, 0.9, 0.9, -3.6, 0.45, -3.2, woodMat, 0, 0.4); box(0.7, 0.7, 0.7, -3.1, 1.25, -3.0, woodMat, 0, 0.9);
     portal.position.copy(ent).setY(groundHeight(ent.x, ent.z) - 0.1);
     portal.quaternion.copy(pq);
     this.group.add(portal);

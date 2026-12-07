@@ -1,64 +1,154 @@
 // Stilisierter Low-Poly-Look: klare Flächen (Flat Shading), Vertex-Farben statt Texturen,
 // weiches Licht, Verlaufs-Himmel. Lädt nichts nach, ist scharf auf jeder Auflösung und schont die GPU.
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { gradientMap, softGradient } from './toon';
 import { X_MIN, X_MAX, Z_MIN, Z_MAX, PISTE_HALF, baseHeight, baseNormal, pathX, trees, rocks, rng } from './world';
 
-export const SUN_DIR = new THREE.Vector3(-0.42, 0.72, 0.55).normalize();
-export const SKY = { top: new THREE.Color(0x3d8fe0), horizon: new THREE.Color(0xd7ebfa), fog: new THREE.Color(0xd2e5f6) };
+export const SUN_DIR = new THREE.Vector3(-0.42, 0.72, 0.55).normalize(); // wird vom Tageslauf laufend gesetzt
+export const SKY = { top: new THREE.Color(0x2b86f0), horizon: new THREE.Color(0xbfe4ff), fog: new THREE.Color(0xcfe6fa) };
 const C = {
-  powder: new THREE.Color(0xfbfdff),
-  piste: new THREE.Color(0xe6eef9),
-  shadeSnow: new THREE.Color(0xdbe6f5),
-  rock: new THREE.Color(0x7a8399),
-  rock2: new THREE.Color(0x8f8a99),
-  tree: new THREE.Color(0x2f6e52),
-  tree2: new THREE.Color(0x3f8560),
-  trunk: new THREE.Color(0x6e4a33),
+  powder: new THREE.Color(0xffffff),
+  piste: new THREE.Color(0xf4f8ff),
+  piste2: new THREE.Color(0xf4f8ff),
+  shadeSnow: new THREE.Color(0xf2f6fd),
+  rock: new THREE.Color(0x8e8188),
+  rock2: new THREE.Color(0x726f84),
+  rockTop: new THREE.Color(0xa69aa0),
+  tree: new THREE.Color(0x23874f),
+  tree2: new THREE.Color(0x3aa45c),
+  trunk: new THREE.Color(0x7a4b2a),
 };
 
-// ---------- Himmel ----------
-export function setupSky(scene: THREE.Scene) {
-  const geo = new THREE.SphereGeometry(20000, 32, 16);
-  const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false, fog: false,
-    uniforms: { top: { value: SKY.top }, hor: { value: SKY.horizon }, sun: { value: SUN_DIR } },
-    vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p.xyww; }`,
-    fragmentShader: `uniform vec3 top, hor, sun; varying vec3 vDir;
-      void main(){
-        float h = max(vDir.y, 0.0);
-        vec3 c = mix(hor, top, pow(h, 0.55));
-        float s = max(dot(normalize(vDir), normalize(sun)), 0.0);
-        c += vec3(1.0, 0.93, 0.8) * (pow(s, 600.0) * 2.0 + pow(s, 12.0) * 0.18);
-        gl_FragColor = vec4(c, 1.0);
-        #include <colorspace_fragment>
-      }`,
-  });
-  const sky = new THREE.Mesh(geo, mat);
-  sky.frustumCulled = false;
-  sky.renderOrder = -10;
-  sky.onBeforeRender = (_r, _s, cam) => sky.position.copy(cam.position);
-  scene.add(sky);
-  scene.background = SKY.horizon.clone();
-  scene.fog = new THREE.FogExp2(SKY.fog, 0.00026);
+// ---------- Tageslauf ----------
+interface Key { p: number; top: number; hor: number; fog: number; sun: number; sunI: number; sky: number; gnd: number; hemiI: number; elev: number; }
+// p: 0 Sonnenaufgang, 0.25 Mittag, 0.5 Sonnenuntergang, 0.6–0.9 Nacht
+const KEYS: Key[] = [
+  { p: 0.00, top: 0x4a78c8, hor: 0xffc6a0, fog: 0xead8d0, sun: 0xffc890, sunI: 1.4, sky: 0xe6e0f2, gnd: 0x6a78b8, hemiI: 1.0, elev: 6 },
+  { p: 0.10, top: 0x3a86e6, hor: 0xd8e8ff, fog: 0xdbe8f8, sun: 0xfff2e2, sunI: 2.1, sky: 0xdcecff, gnd: 0x7890cf, hemiI: 1.1, elev: 32 },
+  { p: 0.25, top: 0x2b86f0, hor: 0xbfe4ff, fog: 0xcfe6fa, sun: 0xfff4e0, sunI: 2.4, sky: 0xd6ecff, gnd: 0x7d9ad6, hemiI: 1.15, elev: 52 },
+  { p: 0.40, top: 0x3a7ee0, hor: 0xd9e6ff, fog: 0xdce6f6, sun: 0xfff0dc, sunI: 2.1, sky: 0xdde8ff, gnd: 0x7a8ccb, hemiI: 1.1, elev: 32 },
+  { p: 0.50, top: 0x5b5bb0, hor: 0xff9a6a, fog: 0xe2b8b0, sun: 0xffa070, sunI: 1.3, sky: 0xe8cad6, gnd: 0x5a5a9a, hemiI: 0.95, elev: 5 },
+  { p: 0.58, top: 0x1c2452, hor: 0x5a4a86, fog: 0x4a4a78, sun: 0x9fb0ff, sunI: 0.5, sky: 0x5a64a0, gnd: 0x2a3060, hemiI: 0.8, elev: 20 },
+  { p: 0.70, top: 0x0b1530, hor: 0x22345e, fog: 0x1e2c4c, sun: 0xa8c0ff, sunI: 0.6, sky: 0x3d5285, gnd: 0x1d2748, hemiI: 0.8, elev: 40 },
+  { p: 0.88, top: 0x0b1530, hor: 0x22345e, fog: 0x1e2c4c, sun: 0xa8c0ff, sunI: 0.6, sky: 0x3d5285, gnd: 0x1d2748, hemiI: 0.8, elev: 40 },
+  { p: 0.95, top: 0x2a3570, hor: 0xb87a8a, fog: 0x8a7890, sun: 0xffa070, sunI: 0.8, sky: 0x9a8ab0, gnd: 0x4a5490, hemiI: 0.9, elev: 2 },
+  { p: 1.00, top: 0x4a78c8, hor: 0xffc6a0, fog: 0xead8d0, sun: 0xffc890, sunI: 1.4, sky: 0xe6e0f2, gnd: 0x6a78b8, hemiI: 1.0, elev: 6 },
+];
+const ca = new THREE.Color(), cb = new THREE.Color();
+function mixHex(a: number, b: number, t: number, out: THREE.Color) { return out.copy(ca.setHex(a)).lerp(cb.setHex(b), t); }
 
-  const hemi = new THREE.HemisphereLight(0xdcecff, 0x9aa9bf, 1.45);
-  const sun = new THREE.DirectionalLight(0xfff1dc, 2.1);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  const c = sun.shadow.camera;
-  c.left = -50; c.right = 50; c.top = 50; c.bottom = -50; c.near = 1; c.far = 340;
-  sun.shadow.bias = -0.0006;
-  sun.shadow.normalBias = 0.06;
-  sun.shadow.radius = 3;
-  scene.add(hemi, sun, sun.target);
-  return { hemi, sun };
+export class Atmosphere {
+  hemi: THREE.HemisphereLight;
+  sun: THREE.DirectionalLight;
+  phase = 0.12;
+  dayLength = 360;          // Sekunden für einen ganzen Tag
+  night = 0;                // 0..1
+  lamps: THREE.MeshBasicMaterial | null = null;
+  private skyMat: THREE.ShaderMaterial;
+  private stars: THREE.Points;
+  private fog: THREE.FogExp2;
+  constructor(private scene: THREE.Scene) {
+    const geo = new THREE.SphereGeometry(20000, 32, 16);
+    this.skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide, depthWrite: false, fog: false,
+      uniforms: { top: { value: new THREE.Color() }, hor: { value: new THREE.Color() }, sun: { value: SUN_DIR }, sunCol: { value: new THREE.Color() }, disc: { value: 1 } },
+      vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p.xyww; }`,
+      fragmentShader: `uniform vec3 top, hor, sun, sunCol; uniform float disc; varying vec3 vDir;
+        void main(){
+          float h = max(vDir.y, 0.0);
+          vec3 c = mix(hor, top, pow(h, 0.5));
+          float s = max(dot(normalize(vDir), normalize(sun)), 0.0);
+          c += sunCol * (step(0.9993, s) * 1.6 * disc + pow(s, 10.0) * 0.25);
+          gl_FragColor = vec4(c, 1.0);
+          #include <colorspace_fragment>
+        }`,
+    });
+    const sky = new THREE.Mesh(geo, this.skyMat);
+    sky.frustumCulled = false; sky.renderOrder = -10;
+    sky.onBeforeRender = (_r, _s, cam) => sky.position.copy(cam.position);
+    scene.add(sky);
+    // Sterne
+    const n = 1400, sp = new Float32Array(n * 3), R = rng(99);
+    for (let i = 0; i < n; i++) {
+      const u = R() * 2 - 1, a = R() * Math.PI * 2, y = Math.abs(u) * 0.95 + 0.05, r = Math.sqrt(1 - y * y);
+      sp[i * 3] = Math.cos(a) * r * 15000; sp[i * 3 + 1] = y * 15000; sp[i * 3 + 2] = Math.sin(a) * r * 15000;
+    }
+    const sg = new THREE.BufferGeometry(); sg.setAttribute('position', new THREE.BufferAttribute(sp, 3));
+    this.stars = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xffffff, size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false }));
+    this.stars.frustumCulled = false; this.stars.renderOrder = -9;
+    this.stars.onBeforeRender = (_r, _s, cam) => this.stars.position.copy(cam.position);
+    scene.add(this.stars);
+    this.fog = new THREE.FogExp2(new THREE.Color(), 0.00026);
+    scene.fog = this.fog;
+    scene.background = new THREE.Color();
+    this.hemi = new THREE.HemisphereLight(0xffffff, 0x8899cc, 1.1);
+    this.sun = new THREE.DirectionalLight(0xffffff, 2.2);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    const c = this.sun.shadow.camera;
+    c.left = -50; c.right = 50; c.top = 50; c.bottom = -50; c.near = 1; c.far = 360;
+    this.sun.shadow.bias = -0.0006; this.sun.shadow.normalBias = 0.06;
+    scene.add(this.hemi, this.sun, this.sun.target);
+    this.update(0);
+  }
+  /** Name der Tageszeit, für die Anzeige. */
+  get label() {
+    const p = this.phase;
+    return p < 0.07 || p > 0.93 ? 'Morgengrauen' : p < 0.2 ? 'Morgen' : p < 0.33 ? 'Mittag' : p < 0.46 ? 'Nachmittag' : p < 0.56 ? 'Abendrot' : 'Nacht';
+  }
+  update(dt: number) {
+    this.phase = (this.phase + dt / this.dayLength) % 1;
+    let i = 0;
+    while (i < KEYS.length - 2 && this.phase > KEYS[i + 1].p) i++;
+    const A = KEYS[i], B = KEYS[i + 1];
+    const t = THREE.MathUtils.smoothstep(this.phase, A.p, B.p);
+    const u = this.skyMat.uniforms;
+    mixHex(A.top, B.top, t, u.top.value); mixHex(A.hor, B.hor, t, u.hor.value);
+    mixHex(A.fog, B.fog, t, this.fog.color);
+    (this.scene.background as THREE.Color).copy(u.hor.value);
+    mixHex(A.sun, B.sun, t, this.sun.color); u.sunCol.value.copy(this.sun.color);
+    this.sun.intensity = THREE.MathUtils.lerp(A.sunI, B.sunI, t);
+    mixHex(A.sky, B.sky, t, this.hemi.color); mixHex(A.gnd, B.gnd, t, this.hemi.groundColor);
+    this.hemi.intensity = THREE.MathUtils.lerp(A.hemiI, B.hemiI, t);
+    // Sonne (tagsüber) bzw. Mond (nachts) wandert von Ost nach West
+    const day = this.phase < 0.55 || this.phase > 0.93;
+    const dp = day ? ((this.phase + 0.07) % 1) / 0.62 : (this.phase - 0.55) / 0.38;
+    const elev = THREE.MathUtils.degToRad(THREE.MathUtils.lerp(A.elev, B.elev, t));
+    const az = -1.9 + dp * 2.4;
+    SUN_DIR.set(Math.cos(az) * Math.cos(elev), Math.sin(elev), Math.sin(az) * Math.cos(elev) * 0.6 + 0.5).normalize();
+    this.night = THREE.MathUtils.clamp(1 - (this.sun.intensity - 0.6) / 0.6, 0, 1);
+    (this.stars.material as THREE.PointsMaterial).opacity = this.night;
+    u.disc.value = day ? 1 : 0.6;
+    if (this.lamps) this.lamps.color.setRGB(0.55 + this.night * 1.6, 0.5 + this.night * 1.3, 0.35 + this.night * 0.6);
+  }
+}
+
+/** Kleine Laternen an den Pistenrändern, leuchten nachts. */
+export function makeLamps() {
+  const pts: THREE.Vector3[] = [];
+  for (let z = -30; z < Z_MAX - 40; z += 44) {
+    for (const side of [-1, 1]) {
+      const x = pathX(z) + side * (PISTE_HALF + 3.5);
+      pts.push(new THREE.Vector3(x, baseHeight(x, z), z));
+    }
+  }
+  const pole = new THREE.CylinderGeometry(0.06, 0.08, 3.2, 5).translate(0, 1.6, 0);
+  const head = new THREE.BoxGeometry(0.4, 0.5, 0.4).translate(0, 3.35, 0);
+  const poleMat = new THREE.MeshToonMaterial({ color: 0x2a2f3a });
+  const lampMat = new THREE.MeshBasicMaterial({ color: 0xffe2a0 });
+  const a = new THREE.InstancedMesh(pole, poleMat, pts.length), b = new THREE.InstancedMesh(head, lampMat, pts.length);
+  const m = new THREE.Matrix4();
+  pts.forEach((p, i) => { m.makeTranslation(p.x, p.y, p.z); a.setMatrixAt(i, m); b.setMatrixAt(i, m); });
+  a.castShadow = true;
+  const g = new THREE.Group(); g.add(a, b);
+  return { group: g, mat: lampMat };
 }
 
 // ---------- Gelände ----------
 /** Material mit Vertex-Farben und Flat Shading; schneidet Löcher für die Stollen-Mündungen aus. */
 export function terrainMaterial() {
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0 });
+  const mat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: softGradient });
   const uniforms = {
     uHole: { value: new THREE.Vector4(0, -9999, 0, 0) },
     uHole2: { value: new THREE.Vector4(0, -9999, 0, 0) },
@@ -99,6 +189,14 @@ function colorFaces(geo: THREE.BufferGeometry, pick: (cx: number, cy: number, cz
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
 }
 
+/** Ecken gleicher Farbe verschweissen: weiche Schattierung innerhalb einer Fläche, harte Farbkanten dazwischen. */
+function finalize(g: THREE.BufferGeometry) {
+  if (g.attributes.normal) g.deleteAttribute('normal');
+  const m = mergeVertices(g, 1e-3);
+  m.computeVertexNormals();
+  return m;
+}
+
 export function makeTerrain(mat: THREE.Material, step = 3.5) {
   const nx = Math.round((X_MAX - X_MIN) / step), nz = Math.round((Z_MAX - Z_MIN) / step);
   let geo: THREE.BufferGeometry = new THREE.PlaneGeometry(X_MAX - X_MIN, Z_MAX - Z_MIN, nx, nz);
@@ -118,15 +216,12 @@ export function makeTerrain(mat: THREE.Material, step = 3.5) {
     const j = (hash(x, z) - 0.5) * 0.035;
     const blob = Math.sin(x * 0.045 + Math.sin(z * 0.03) * 2) * Math.cos(z * 0.04 + x * 0.01);
     const rockT = ny < 0.62 + blob * 0.08;
-    if (rockT) out.copy(hash(x * 0.3, z * 0.3) > 0.5 ? C.rock : C.rock2);
-    else if (e < 0) {
-      out.copy(C.piste);
-      // gewalzte Spur: leichte Streifen quer zur Fahrrichtung
-      if (Math.floor(z / 7) % 2 === 0) out.offsetHSL(0, 0, -0.012);
-    } else out.copy(C.powder).lerp(C.shadeSnow, Math.min(1, Math.max(0, (0.92 - ny) * 3)));
-    out.offsetHSL(0, 0, j);
+    if (rockT) out.copy(blob > 0.2 ? C.rock2 : ny > 0.5 ? C.rockTop : C.rock);
+    else if (e < 0) out.copy(Math.floor(z / 9) % 2 === 0 ? C.piste : C.piste2); // gewalzte Bahnen
+    else out.copy(ny > 0.86 ? C.powder : C.shadeSnow);
+    void j;
   });
-  geo.computeVertexNormals();
+  geo = finalize(geo);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   return mesh;
@@ -170,11 +265,10 @@ export function makeFarMountains(mat: THREE.Material) {
   const lo = baseHeight(0, Z_MAX);
   colorFaces(geo, (x, y, z, ny, out) => {
     const snowLine = lo + 380 + (hash(x * 0.01, z * 0.01) - 0.5) * 160;
-    if (ny < 0.62 || (y < snowLine && ny < 0.8)) out.copy(hash(x, z) > 0.5 ? C.rock : C.rock2).offsetHSL(0, 0, 0.04);
-    else out.copy(C.powder).lerp(C.shadeSnow, Math.min(1, (0.95 - ny) * 2.5));
-    out.offsetHSL(0, 0, (hash(z, x) - 0.5) * 0.04);
+    if (ny < 0.62 || (y < snowLine && ny < 0.8)) out.copy(hash(x, z) > 0.5 ? C.rock : C.rock2);
+    else out.copy(ny > 0.85 ? C.powder : C.shadeSnow);
   });
-  geo.computeVertexNormals();
+  geo = finalize(geo);
   const m = new THREE.Mesh(geo, mat);
   m.receiveShadow = false;
   return m;
@@ -205,9 +299,9 @@ function treeGeometry(R: () => number) {
 export function makeTrees(density = 1) {
   const R = rng(17);
   const group = new THREE.Group();
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9 });
+  const mat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap });
   const variants = 3;
-  const geos = Array.from({ length: variants }, () => { const g = treeGeometry(R); g.computeVertexNormals(); return g; });
+  const geos = Array.from({ length: variants }, () => finalize(treeGeometry(R)));
   const use = trees.filter((_, i) => i % Math.max(1, Math.round(1 / density)) === 0);
   const buckets: typeof trees[] = Array.from({ length: variants }, () => []);
   use.forEach((t, i) => buckets[i % variants].push(t));
@@ -235,8 +329,8 @@ export function makeRocks() {
   geo.deleteAttribute('uv');
   geo = geo.toNonIndexed();
   colorFaces(geo, (x, _y, z, ny, o) => o.copy(ny > 0.75 ? C.powder : hash(x, z) > 0.5 ? C.rock : C.rock2));
-  geo.computeVertexNormals();
-  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95 });
+  geo = finalize(geo);
+  const mat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap });
   const mesh = new THREE.InstancedMesh(geo, mat, rocks.length);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), pp = new THREE.Vector3(), e = new THREE.Euler();
   rocks.forEach((r, i) => {
