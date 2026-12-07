@@ -56,7 +56,7 @@ document.body.classList.toggle('touch', isTouch);
 const canvas = $<HTMLCanvasElement>('gl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'default' });
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.0;
+renderer.toneMappingExposure = 1.25;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
@@ -108,7 +108,7 @@ async function init() {
   scene.add(makeFarMountains(tmat));
   scene.add(makeSpruces(tex, isTouch ? 0.6 : 1));
   scene.add(makeRocks(tex));
-  scene.add(makeMarkers(), makeKickers());
+  scene.add(makeMarkers(), makeKickers(tmat));
   gateViews = makeGates();
   gateViews.forEach((g) => scene.add(g.group));
   scene.add(makeArch(START_Z, 'PULVERLINE', 'START', '#10233f'));

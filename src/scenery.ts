@@ -225,9 +225,10 @@ export function makeMarkers() {
   return mesh;
 }
 
-export function makeKickers() {
+export function makeKickers(terrainMat?: THREE.Material) {
   const group = new THREE.Group();
-  const mat = snowMaterial(true);
+  const mat = terrainMat ?? snowMaterial(true);
+  const lipMat = new THREE.MeshStandardMaterial({ color: 0x2f6fe4, roughness: 0.6 });
   for (const k of kickers) {
     const ext = k.W / 2 + 2.2;
     const L = k.L + 1.2;
@@ -248,6 +249,18 @@ export function makeKickers() {
       col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    // für den Gelände-Shader: alles Piste, kein Fels
+    const bl = new Float32Array(pos.count * 2);
+    for (let i = 0; i < pos.count; i++) bl[i * 2] = 1;
+    geo.setAttribute('blend', new THREE.BufferAttribute(bl, 2));
+    if (terrainMat) {
+      // blaue Markierung an der Lippe
+      const lip = new THREE.Mesh(new THREE.BoxGeometry(k.W, 0.05, 0.22), lipMat);
+      const lx = k.x, lz = k.z;
+      lip.position.set(lx, baseHeight(lx, lz) + kickerHeight(lx, lz) + 0.02, lz);
+      lip.rotation.y = Math.atan2(k.sin, k.cos);
+      group.add(lip);
+    }
     geo.computeVertexNormals();
     // Dreiecke zeigen nach oben?
     const idx = geo.index!;

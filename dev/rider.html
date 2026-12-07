@@ -1,0 +1,22 @@
+<!DOCTYPE html><html><body style="margin:0;background:#cfd8e3"><canvas id="c" style="width:100vw;height:100vh;display:block"></canvas>
+<script type="module">
+import * as THREE from 'three';
+import { RiderModel } from '../src/rider.ts';
+const r = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: true });
+r.setSize(innerWidth, innerHeight, false);
+const sc = new THREE.Scene(); sc.background = new THREE.Color(0xdfe7f0);
+sc.add(new THREE.HemisphereLight(0xffffff, 0x8899aa, 1.2));
+const sun = new THREE.DirectionalLight(0xffffff, 2); sun.position.set(2, 4, 3); sc.add(sun);
+const cam = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.1, 50);
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), new THREE.MeshStandardMaterial({ color: 0xf4f7fb })); ground.rotation.x = -Math.PI / 2; sc.add(ground);
+const poses = [[0,0,0,0],[1,0,0,0],[0.4,1,0,0],[0,0,0,0,true],[0.8,0,0,0,true],[0.3,1,0,0,true]];
+const views = [[2.6,1.2,1.6],[0.3,1.4,-3.3]];
+window.render = (pi, vi) => {
+  sc.children.filter(o => o.userData.rider).forEach(o => sc.remove(o));
+  const m = new RiderModel(); m.root.userData.rider = true;
+  const p = poses[pi]; m.setBoard(!!p[4]); m.pose(p[0], p[1], p[2], p[3], 0, 0); sc.add(m.root);
+  
+  cam.position.set(...views[vi]); cam.lookAt(0, 0.75, 0); r.render(sc, cam);
+};
+window.ready = true;
+</script></body></html>
