@@ -1,0 +1,19 @@
+# Lädt die veröffentlichte Seite nach jedem Deploy in Headless-Chrome und meldet Fehler.
+name: Live-Test
+on:
+  workflow_run:
+    workflows: [Deploy GitHub Pages]
+    types: [completed]
+  workflow_dispatch:
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: sleep 20
+      - run: node scripts/live.mjs "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/"

@@ -32,6 +32,23 @@ function fmt(t: number) {
   return `${m}:${s.toFixed(2).padStart(5, '0')}`;
 }
 
+// Fehler sichtbar machen statt endlos im Ladebildschirm zu hängen
+function showFatal(msg: string) {
+  const t = document.getElementById('loadtxt');
+  if (t && !document.getElementById('loading')!.classList.contains('done')) {
+    t.textContent = msg;
+    t.style.color = '#ffb3aa';
+  }
+}
+window.addEventListener('error', (e) => showFatal(`Fehler beim Start: ${e.message}`));
+window.addEventListener('unhandledrejection', (e) => showFatal(`Fehler beim Start: ${(e.reason && e.reason.message) || e.reason}`));
+{
+  const test = document.createElement('canvas');
+  if (!(test.getContext('webgl2') || test.getContext('webgl'))) {
+    showFatal('Dein Browser hat WebGL ausgeschaltet. Bitte Hardwarebeschleunigung aktivieren oder einen anderen Browser nehmen.');
+  }
+}
+
 const isTouch = Controls.isTouchDevice();
 document.body.classList.toggle('touch', isTouch);
 
@@ -770,7 +787,7 @@ function tick(dt: number, render: boolean) {
   if (render) post.render(scene, camera);
 }
 
-init().catch((e) => console.error(e));
+init().catch((e) => { console.error(e); showFatal(`Fehler beim Start: ${e?.message ?? e}`); });
 
 // für automatisierte Tests
 (window as unknown as { __pl: unknown }).__pl = {

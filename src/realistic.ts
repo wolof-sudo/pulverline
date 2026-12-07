@@ -24,7 +24,20 @@ export async function loadTextures(renderer: THREE.WebGLRenderer, onProgress: (f
   const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const out = {} as Tex;
   await Promise.all(files.map(async ([k, f, srgb]) => {
-    const t = await loader.loadAsync(BASE + f);
+    let t: THREE.Texture;
+    try {
+      // nach 25 s aufgeben, damit ein hängender Download das Spiel nicht blockiert
+      t = await Promise.race([
+        loader.loadAsync(BASE + f),
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error('Zeitüberschreitung')), 25000)),
+      ]);
+    } catch (err) {
+      console.warn('Textur fehlt, nehme Ersatz:', f, err);
+      // Ersatz: 1×1 Pixel (Farbe weiss, Normal flach), Spiel läuft weiter
+      const flat = srgb ? [235, 240, 246, 255] : [128, 128, 200, 255];
+      t = new THREE.DataTexture(new Uint8Array(flat), 1, 1);
+      t.needsUpdate = true;
+    }
     t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.anisotropy = aniso;
