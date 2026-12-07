@@ -18,7 +18,7 @@ function run(opts: { tuck: boolean; jumpKickers: boolean; spin?: boolean }) {
     inp.steer = Math.max(-1, Math.min(1, -err * 3));
     inp.up = opts.tuck && Math.abs(err) < 0.15;
     if (opts.jumpKickers) {
-      const k = kickers.find(k => k.z - sk.pos.z > 0 && k.z - sk.pos.z < 6);
+      const k = kickers.find(k => k.z - sk.pos.z > 0 && k.z - sk.pos.z < 6 && Math.abs(k.x - sk.pos.x) < 15);
       inp.jump = !!k;
     }
     if (!sk.onGround) inp.steer = 0;

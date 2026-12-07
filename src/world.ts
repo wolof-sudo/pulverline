@@ -2,7 +2,7 @@
 // Wird vom Spiel und vom Headless-Test (scripts/sim.ts) gleich benutzt.
 import * as THREE from 'three';
 
-export const X_MIN = -270, X_MAX = 270, Z_MIN = -90, Z_MAX = 1640;
+export const X_MIN = -270, X_MAX = 500, Z_MIN = -90, Z_MAX = 1640;
 export const START_Z = 0;
 export const FINISH_Z = 1470;
 export const PISTE_HALF = 24; // halbe Breite der präparierten Piste
@@ -79,11 +79,36 @@ export function pathYaw(z: number) {
   return Math.atan2(pathDX(z), 1);
 }
 
+// ---------- Zweite Piste: Waldabfahrt ----------
+// Zweigt oben rechts ab, läuft in einem eigenen Tal und kommt unten beim Lift wieder zurück.
+export const SEP_MAX = 250;
+export function sep2(z: number) {
+  return SEP_MAX * smooth(20, 330, z) * (1 - smooth(1290, 1560, z));
+}
+export function path2X(z: number) {
+  const s = sep2(z);
+  return pathX(z) + s + 16 * Math.sin(z * 0.011 + 2.0) * (s / SEP_MAX);
+}
+/** Abstand zur nächsten Piste (Mitte) und welche es ist. */
+export function pisteDist(x: number, z: number) {
+  const d1 = Math.abs(x - pathX(z)), d2 = Math.abs(x - path2X(z));
+  return Math.min(d1, d2);
+}
+function valleyProfile(d: number) {
+  const e = Math.max(0, Math.abs(d) - PISTE_HALF);
+  return 0.0012 * d * d + 72 * (1 - Math.exp(-((e / 52) ** 2))) + 0.14 * e;
+}
+function smin(a: number, b: number, k: number) {
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.min(a, b) - h * h * k * 0.25;
+}
+
 /** Höhe ohne Kicker (das ist das Gelände-Mesh). */
 export function baseHeight(x: number, z: number) {
-  const d = x - pathX(z);
-  const e = Math.max(0, Math.abs(d) - PISTE_HALF);
-  const valley = 0.0012 * d * d + 72 * (1 - Math.exp(-((e / 52) ** 2))) + 0.14 * e;
+  const d1 = x - pathX(z), d2 = x - path2X(z);
+  const e = Math.max(0, Math.min(Math.abs(d1), Math.abs(d2)) - PISTE_HALF);
+  // weiches Minimum der beiden Täler: dazwischen entsteht ein Grat
+  const valley = smin(valleyProfile(d1), valleyProfile(d2), 12);
   const offPiste = smooth(0, 14, e);
   const n1 = vnoise(x * 0.018, z * 0.018) * 1.6;
   const n2 = vnoise(x * 0.06 + 7, z * 0.06 + 3) * 0.35;
@@ -110,12 +135,29 @@ const KDEF: [number, number, number, number, number][] = [
   [1250, -10, 1.6, 9, 7],
   [1350, 4, 2.4, 11, 10],
 ];
-export const kickers: Kicker[] = KDEF.map(([z, off, H, L, W]) => {
-  const yaw = pathYaw(z);
-  // Kicker liegt quer zur Fahrtrichtung, Lippe bei z
-  const x = pathX(z) + off * Math.cos(yaw);
-  return { z, off, H, L, W, x, y: 0, yaw, cos: Math.cos(yaw), sin: Math.sin(yaw) };
-});
+// Waldabfahrt: weniger, dafür verspielte Kicker
+const KDEF2: [number, number, number, number, number][] = [
+  [470, 0, 1.4, 8, 8],
+  [700, 6, 2.0, 10, 8],
+  [940, -5, 1.7, 9, 8],
+  [1120, 0, 2.4, 11, 9],
+];
+export function path2Yaw(z: number) {
+  return Math.atan2(path2X(z + 0.5) - path2X(z - 0.5), 1);
+}
+export const kickers: Kicker[] = [
+  ...KDEF.map(([z, off, H, L, W]) => {
+    const yaw = pathYaw(z);
+    // Kicker liegt quer zur Fahrtrichtung, Lippe bei z
+    const x = pathX(z) + off * Math.cos(yaw);
+    return { z, off, H, L, W, x, y: 0, yaw, cos: Math.cos(yaw), sin: Math.sin(yaw) };
+  }),
+  ...KDEF2.map(([z, off, H, L, W]) => {
+    const yaw = path2Yaw(z);
+    const x = path2X(z) + off * Math.cos(yaw);
+    return { z, off, H, L, W, x, y: 0, yaw, cos: Math.cos(yaw), sin: Math.sin(yaw) };
+  }),
+];
 const LIP_DROP = 0.7;
 /** Höhe des Kickers an (x,z) relativ zum Grundgelände. */
 export function kickerHeight(x: number, z: number) {
@@ -170,6 +212,81 @@ export const gates: Gate[] = [];
   }
 }
 
+// ---------- Sesselbahn ----------
+// Vom Ziel-Auslauf zurück zum Start. Kein gerades Seil durchs ganze Tal, sondern mehrere
+// gerade Abschnitte mit Umlenk-Masten, damit die Bahn im Tal bleibt.
+export interface LiftTower { x: number; z: number; y: number; h: number; corner: boolean; }
+export const LIFT_BOTTOM_Z = 1585, LIFT_TOP_Z = -50, LIFT_SIDE = 34, LIFT_HANG = 2.3;
+function liftCtrl(z: number): [number, number] {
+  // die Bahn läuft rechts neben der Waldabfahrt; oben und unten treffen sich beide Pisten
+  return [Math.max(pathX(z), path2X(z)) + LIFT_SIDE, z];
+}
+export const liftCtrlPts: [number, number][] = [];
+for (let i = 0; i <= 28; i++) liftCtrlPts.push(liftCtrl(LIFT_BOTTOM_Z + (LIFT_TOP_Z - LIFT_BOTTOM_Z) * (i / 28)));
+export const liftTowers: LiftTower[] = [];
+{
+  const pts = liftCtrlPts;
+  for (let i = 0; i < pts.length; i++) {
+    const [x, z] = pts[i];
+    liftTowers.push({ x, z, y: baseHeight(x, z), h: i === 0 || i === pts.length - 1 ? 7 : 10, corner: i > 0 && i < pts.length - 1 });
+    if (i === pts.length - 1) break;
+    const [x2, z2] = pts[i + 1];
+    const len = Math.hypot(x2 - x, z2 - z);
+    const n = Math.ceil(len / 140);
+    for (let k = 1; k < n; k++) {
+      let t = k / n;
+      // Masten nicht auf eine Piste stellen
+      for (let tries = 0; tries < 12; tries++) {
+        const tx = x + (x2 - x) * t, tz = z + (z2 - z) * t;
+        if (Math.abs(tx - pathX(tz)) > PISTE_HALF + 4 && Math.abs(tx - path2X(tz)) > PISTE_HALF + 4) break;
+        t += 0.6 / n / 12 * (tries % 2 === 0 ? tries + 1 : -(tries + 1));
+      }
+      const tx = x + (x2 - x) * t, tz = z + (z2 - z) * t;
+      liftTowers.push({ x: tx, z: tz, y: baseHeight(tx, tz), h: 10, corner: false });
+    }
+  }
+  // Masten so hoch machen, dass das Seil überall mindestens 6 m über dem Boden hängt
+  for (let it = 0; it < 30; it++) {
+    let changed = false;
+    for (let i = 0; i < liftTowers.length - 1; i++) {
+      const a = liftTowers[i], b = liftTowers[i + 1];
+      const ya = a.y + a.h, yb = b.y + b.h;
+      const len = Math.hypot(b.x - a.x, b.z - a.z);
+      let need = 0;
+      const sa = i === 0, sb = i + 1 === liftTowers.length - 1;
+      for (let d = 4; d < len - 4; d += 2) {
+        const t = d / len;
+        const x = a.x + (b.x - a.x) * t, z = a.z + (b.z - a.z) * t;
+        const clear = ya + (yb - ya) * t - LIFT_HANG - baseHeight(x, z);
+        // an den Stationen darf das Seil tief hängen (Ein- und Ausstieg)
+        const req = Math.min(6, sa ? 2 + d * 0.12 : 6, sb ? 2 + (len - d) * 0.12 : 6);
+        need = Math.max(need, req - clear);
+      }
+      if (need > 0.05) {
+        const ia = i === 0 ? 0 : 1, ib = i + 1 === liftTowers.length - 1 ? 0 : 1;
+        if (ia + ib === 0) continue;
+        if (ia) a.h += need / (ia + ib) + 0.3;
+        if (ib) b.h += need / (ia + ib) + 0.3;
+        changed = true;
+      }
+    }
+    if (!changed) break;
+  }
+}
+/** Seil-Punkte (Mastspitzen) von unten nach oben. */
+export const liftCable = liftTowers.map((t) => new THREE.Vector3(t.x, t.y + t.h, t.z));
+/** Abstand eines Punkts zur Seil-Linie am Boden (für Bäume). */
+export function liftDist(x: number, z: number) {
+  let best = Infinity;
+  for (let i = 0; i < liftCable.length - 1; i++) {
+    const a = liftCable[i], b = liftCable[i + 1];
+    const abx = b.x - a.x, abz = b.z - a.z;
+    const t = Math.max(0, Math.min(1, ((x - a.x) * abx + (z - a.z) * abz) / (abx * abx + abz * abz)));
+    best = Math.min(best, Math.hypot(x - a.x - abx * t, z - a.z - abz * t));
+  }
+  return best;
+}
+
 // ---------- Bäume, Felsen ----------
 export interface Tree { x: number; z: number; y: number; s: number; r: number; }
 export interface Rock { x: number; z: number; y: number; s: number; ry: number; }
@@ -177,12 +294,13 @@ export const trees: Tree[] = [];
 export const rocks: Rock[] = [];
 {
   const R = rng(7);
-  for (let i = 0; i < 5200 && trees.length < 2300; i++) {
+  for (let i = 0; i < 9000 && trees.length < 3600; i++) {
     const z = Z_MIN + R() * (Z_MAX - Z_MIN);
     const x = X_MIN + R() * (X_MAX - X_MIN);
-    const d = Math.abs(x - pathX(z));
+    const d = pisteDist(x, z);
     const e = d - PISTE_HALF;
     if (e < 5) continue;
+    if (liftDist(x, z) < 7) continue;
     const n = baseNormal(x, z);
     if (n.y < 0.62) continue; // zu steil: dort sind Felsen
     const dens = smooth(5, 40, e) * (0.55 + 0.45 * vnoise(x * 0.03, z * 0.03));
@@ -220,10 +338,10 @@ export const rocks: Rock[] = [];
       trees.push({ x, z, y: baseHeight(x, z), s, r: 0.55 * s });
     }
   }
-  for (let i = 0; i < 4000 && rocks.length < 520; i++) {
+  for (let i = 0; i < 6000 && rocks.length < 760; i++) {
     const z = Z_MIN + R() * (Z_MAX - Z_MIN);
     const x = X_MIN + R() * (X_MAX - X_MIN);
-    const e = Math.abs(x - pathX(z)) - PISTE_HALF;
+    const e = pisteDist(x, z) - PISTE_HALF;
     if (e < 10) continue;
     const n = baseNormal(x, z);
     if (n.y > 0.75 && R() > 0.06) continue;

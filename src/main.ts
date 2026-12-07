@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Skier, emptyInput } from './skier';
-import { gates, pathX, pathYaw, FINISH_Z, START_Z, groundHeight, Z_MAX, X_MIN, X_MAX } from './world';
+import { gates, pathX, path2X, path2Yaw, pathYaw, FINISH_Z, START_Z, groundHeight, Z_MAX, X_MIN, X_MAX } from './world';
 import { makeMarkers, makeKickers, makeGates, makeArch, type GateView } from './scenery';
 import { Atmosphere, makeLamps, terrainMaterial, makeTerrain, makeFarMountains, makeTrees, makeRocks, SUN_DIR } from './stylized';
 import { toonify, addOutlines } from './toon';
@@ -11,6 +11,7 @@ import {
   type CareerEvent, type Item, type Slot,
 } from './profile';
 import { Tunnel } from './tunnel';
+import { Lift, makeSigns } from './lift';
 import { RiderModel } from './rider';
 import { Spray, Snowfall, Trails, SpeedLines, Sound } from './fx';
 import { TrickScorer } from './tricks';
@@ -79,6 +80,7 @@ const ghostModel = new RiderModel(undefined, true);
 ghostModel.root.visible = false;
 let post: Post;
 let tunnel: Tunnel;
+let lift: Lift;
 let gateViews: GateView[] = [];
 let hemi: THREE.HemisphereLight, sun: THREE.DirectionalLight;
 let snow: Snowfall, spray: Spray, trails: Trails;
@@ -122,6 +124,16 @@ async function init() {
   const u = tmat.userData.uniforms;
   u.uHole.value.copy(h1); u.uHole2.value.copy(h2); u.uHole3.value.copy(h3);
   tunnel.onTreasure = onTreasure;
+  lift = new Lift();
+  scene.add(lift.group);
+  outlined.push(lift.group);
+  {
+    // Wegweiser zwischen den Pisten an der Abzweigung, Blick bergauf (Richtung -z)
+    const fz = 150, fx = (pathX(fz) + path2X(fz)) / 2;
+    const b = lift.board;
+    scene.add(makeSigns({ x: fx, z: fz, yaw: Math.PI }, { x: b.x - 9, z: b.z - 22, yaw: Math.PI }));
+  }
+  lift.onArrive = () => { toast('Bergstation', 'Links: Waldabfahrt · Rechts: Pulverline'); camYaw = skier.heading; };
   tunnel.onExit = (where) => toast(where === 'right' ? 'Beim Wasserfall wieder draussen' : 'Zurück auf der Piste');
 
   spray = new Spray(); scene.add(spray.points);
@@ -151,7 +163,7 @@ async function init() {
 const _sr = new THREE.Vector3(), _su = new THREE.Vector3(), _sf = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
 function applyQuality() {
   const dpr = window.devicePixelRatio || 1;
-  const pr = quality === 'hoch' ? Math.min(dpr, 2) : quality === 'mittel' ? Math.min(dpr, 1.75) : Math.min(dpr, 1.25);
+  const pr = quality === 'hoch' ? Math.min(dpr, 3) : quality === 'mittel' ? Math.min(dpr, 2) : Math.min(dpr, 1.25);
   renderer.setPixelRatio(pr);
   const shadows = quality !== 'niedrig';
   if (renderer.shadowMap.enabled !== shadows) {
@@ -240,6 +252,7 @@ function startRun(e: CareerEvent | null) {
   $('hud').classList.add('on');
   $('touch').classList.add('play');
   if (tunnel.active) tunnel.cancel(skier);
+  lift.cancel(skier);
   tunnel.treasureTaken = false;
   placeAtStart();
   trails.clear(); scorer.reset();
@@ -265,6 +278,7 @@ function startRun(e: CareerEvent | null) {
 function toMenu() {
   state = 'menu';
   if (tunnel.active) tunnel.cancel(skier);
+  lift.cancel(skier);
   $('hud').classList.remove('on');
   $('touch').classList.remove('play');
   $('results').classList.remove('open');
@@ -278,6 +292,15 @@ function toMenu() {
 function respawn() {
   if (state === 'menu') return;
   if (tunnel.active) tunnel.cancel(skier);
+  lift.cancel(skier);
+  if (!ev) {
+    // freies Fahren: auf der nächsten Piste etwas weiter oben wieder hinstellen
+    const z = Math.max(START_Z - 14, skier.pos.z - 12);
+    const on2 = Math.abs(skier.pos.x - path2X(z)) < Math.abs(skier.pos.x - pathX(z));
+    skier.reset(on2 ? path2X(z) : pathX(z), z, on2 ? path2Yaw(z) : pathYaw(z), 8);
+    trails.update(skier.pos, skier.heading, false, 0);
+    return;
+  }
   let i = gateIdx;
   if (!ev || ev.gatePenalty === 0) { i = 0; while (i < gates.length && gates[i].z < skier.pos.z) i++; }
   const z = i > 0 ? gates[i - 1].z : START_Z - 14;
@@ -579,6 +602,20 @@ function updateCamera(dt: number, t: number) {
     camPos.copy(camera.position);
     return;
   }
+  if (lift.riding) {
+    // hinter und etwas über dem Sessel, Blick bergauf
+    camYaw = skier.heading;
+    // seitlich nach aussen versetzt, damit das Seil nicht durchs Bild läuft
+    const sx = -Math.cos(camYaw), sz = Math.sin(camYaw);
+    const want = tmpV.set(skier.pos.x - Math.sin(camYaw) * 5.5 - sx * 2.2, skier.pos.y + 2.2, skier.pos.z - Math.cos(camYaw) * 5.5 - sz * 2.2);
+    camPos.lerp(want, Math.min(1, dt * 4));
+    camera.position.copy(camPos);
+    camera.lookAt(skier.pos.x + Math.sin(camYaw) * 14, skier.pos.y + 1.2, skier.pos.z + Math.cos(camYaw) * 14);
+    fov += (66 - fov) * Math.min(1, dt * 3);
+    camera.fov = fov; camera.updateProjectionMatrix();
+    camY = skier.pos.y;
+    return;
+  }
   const hsp = Math.hypot(skier.vel.x, skier.vel.z);
   const travelYaw = hsp > 2 ? Math.atan2(skier.vel.x, skier.vel.z) : skier.heading;
   let d = travelYaw - camYaw; d = Math.atan2(Math.sin(d), Math.cos(d));
@@ -672,7 +709,7 @@ function runLogic(dt: number, prevZ: number) {
   }
   if (prevZ < FINISH_Z && skier.pos.z >= FINISH_Z) {
     if (ev) finish();
-    else note('Ziel. Fahr weiter oder drück R für den Start');
+    else note('Ziel. Unten links wartet die Sesselbahn');
   }
 }
 
@@ -722,13 +759,22 @@ function tick(dt: number, render: boolean) {
   if (state === 'done') { inp.down = skier.speed > 3; inp.shift = false; inp.steer = 0; inp.jump = false; }
   acc += dt;
   const prevZ = skier.pos.z;
-  if (state !== 'menu') {
+  if (state !== 'menu' && lift.riding) {
+    acc = 0;
+    lift.update(dt, skier, inp);
+  } else if (state !== 'menu') {
     while (acc >= STEP) {
       if (tunnel.active) tunnel.update(STEP, skier, inp, time);
       else { skier.step(STEP, inp); tunnel.tryEnter(skier); }
       acc -= STEP;
     }
-  } else acc = 0;
+    lift.update(dt, null, null);
+    if (state === 'run' && !ev && !tunnel.active && lift.canBoard(skier)) {
+      lift.start(skier);
+      trails.update(skier.pos, skier.heading, false, 0);
+      note('Sesselbahn: Boost halten fährt schneller');
+    }
+  } else { acc = 0; lift.update(dt, null, null); }
   if (!tunnel.active) tunnel.update(dt, skier, inp, time); // Wasserfall, Licht ausblenden
   handleEvents();
   runLogic(dt, prevZ);
@@ -743,7 +789,7 @@ function tick(dt: number, render: boolean) {
   skier.orientation(tmpQ, alignN);
   rider.root.position.copy(skier.pos);
   rider.root.quaternion.slerp(tmpQ, skier.onGround ? Math.min(1, dt * 18) : 1);
-  rider.pose(skier.onGround ? Math.max(skier.tuck, skier.charge * 0.8) : skier.tuck * 0.6, !skier.onGround && inp.shift ? 1 : 0, skier.landSquash, skier.crashT, time, skier.steerSm);
+  rider.pose(lift.riding ? 1 : skier.onGround ? Math.max(skier.tuck, skier.charge * 0.8) : skier.tuck * 0.6, !skier.onGround && inp.shift ? 1 : 0, skier.landSquash, skier.crashT, time, skier.steerSm);
   rider.root.visible = state !== 'menu';
   recordGhost(dt);
   updateGhost();
@@ -813,6 +859,7 @@ init().catch((e) => { console.error(e); showFatal(`Fehler beim Start: ${e?.messa
   skier, profile, controls,
   get keys() { return controls.keys; },
   get tunnel() { return tunnel; },
+  get lift() { return lift; },
   get atmos() { return atmos; },
   get state() { return state; },
   get ready() { return !!tunnel; },

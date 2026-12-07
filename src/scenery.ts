@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   X_MIN, X_MAX, Z_MIN, Z_MAX, PISTE_HALF, FINISH_Z,
-  baseHeight, groundHeight, pathX, pathYaw, kickers, kickerHeight, gates, trees, rocks, rng,
+  baseHeight, groundHeight, pathX, path2X, sep2, pathYaw, kickers, kickerHeight, gates, trees, rocks, rng,
 } from './world';
 
 export const PALETTE = {
@@ -212,10 +212,15 @@ export function makeMarkers() {
   const g = mergeGeometries([colorize(geo.toNonIndexed(), () => new THREE.Color(PALETTE.accent)), colorize(tip.toNonIndexed(), () => new THREE.Color(0x1a1f2b))]);
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 });
   const pts: THREE.Vector3[] = [];
-  for (let z = -40; z < FINISH_Z + 60; z += 22) {
-    for (const side of [-1, 1]) {
-      const x = pathX(z) + side * (PISTE_HALF + 2.5);
-      pts.push(new THREE.Vector3(x, baseHeight(x, z), z));
+  for (const px of [pathX, path2X]) {
+    for (let z = -40; z < FINISH_Z + 60; z += 22) {
+      for (const side of [-1, 1]) {
+        const x = px(z) + side * (PISTE_HALF + 2.5);
+        // keine Stangen mitten in der anderen Piste (Abzweigung, Zusammenfluss)
+        if (Math.abs(x - pathX(z)) < PISTE_HALF + 1 || Math.abs(x - path2X(z)) < PISTE_HALF + 1) continue;
+        if (px === path2X && sep2(z) < 20) continue;
+        pts.push(new THREE.Vector3(x, baseHeight(x, z), z));
+      }
     }
   }
   const mesh = new THREE.InstancedMesh(g, mat, pts.length);

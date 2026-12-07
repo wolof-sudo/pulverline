@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { gradientMap, softGradient } from './toon';
-import { X_MIN, X_MAX, Z_MIN, Z_MAX, PISTE_HALF, baseHeight, pathX, trees, rocks, rng } from './world';
+import { X_MIN, X_MAX, Z_MIN, Z_MAX, PISTE_HALF, SEP_MAX, baseHeight, pathX, path2X, sep2, trees, rocks, rng } from './world';
 
 export const SUN_DIR = new THREE.Vector3(-0.42, 0.72, 0.55).normalize(); // wird vom Tageslauf laufend gesetzt
 export const SKY = { top: new THREE.Color(0x2b86f0), horizon: new THREE.Color(0xbfe4ff), fog: new THREE.Color(0xcfe6fa) };
@@ -127,10 +127,14 @@ export class Atmosphere {
 /** Kleine Laternen an den Pistenrändern, leuchten nachts. */
 export function makeLamps() {
   const pts: THREE.Vector3[] = [];
-  for (let z = -30; z < Z_MAX - 40; z += 44) {
-    for (const side of [-1, 1]) {
-      const x = pathX(z) + side * (PISTE_HALF + 3.5);
-      pts.push(new THREE.Vector3(x, baseHeight(x, z), z));
+  for (const px of [pathX, path2X]) {
+    for (let z = -30; z < Z_MAX - 40; z += 44) {
+      for (const side of [-1, 1]) {
+        const x = px(z) + side * (PISTE_HALF + 3.5);
+        if (Math.abs(x - pathX(z)) < PISTE_HALF + 1 || Math.abs(x - path2X(z)) < PISTE_HALF + 1) continue;
+        if (px === path2X && sep2(z) < 20) continue;
+        pts.push(new THREE.Vector3(x, baseHeight(x, z), z));
+      }
     }
   }
   const pole = new THREE.CylinderGeometry(0.06, 0.08, 3.2, 5).translate(0, 1.6, 0);
@@ -171,7 +175,9 @@ export function terrainMaterial(paint = false, shared?: THREE.Material) {
       .replace('#include <common>', `#include <common>
         varying vec3 vWPos; varying vec3 vWN; uniform vec4 uHole, uHole2, uHole3;
         float aastep(float t, float v) { float w = max(fwidth(v) * 0.8, 1e-4); return smoothstep(t - w, t + w, v); }
-        float pathXg(float z) { return 34.0 * sin(z * 0.0062 + 0.4) + 17.0 * sin(z * 0.0151 + 1.3) - 25.0; }`)
+        float pathXg(float z) { return 34.0 * sin(z * 0.0062 + 0.4) + 17.0 * sin(z * 0.0151 + 1.3) - 25.0; }
+        float sm01(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+        float path2g(float z) { float s = ${SEP_MAX.toFixed(1)} * sm01(20.0, 330.0, z) * (1.0 - sm01(1290.0, 1560.0, z)); return pathXg(z) + s + 16.0 * sin(z * 0.011 + 2.0) * (s / ${SEP_MAX.toFixed(1)}); }`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
         if (distance(vWPos, uHole.xyz) < uHole.w || distance(vWPos, uHole2.xyz) < uHole2.w || distance(vWPos, uHole3.xyz) < uHole3.w) discard;`);
     if (paint) {
@@ -182,7 +188,7 @@ export function terrainMaterial(paint = false, shared?: THREE.Material) {
           float blob = sin(x * 0.045 + sin(z * 0.03) * 2.0) * cos(z * 0.04 + x * 0.01);
           float rock = aastep(0.0, (0.62 + blob * 0.08) - ny);
           vec3 rockCol = mix(mix(${glc(C.rock)}, ${glc(C.rockTop)}, aastep(0.5, ny)), ${glc(C.rock2)}, aastep(0.2, blob));
-          float piste = 1.0 - aastep(0.0, abs(x - pathXg(z)) - ${PISTE_HALF.toFixed(1)});
+          float piste = 1.0 - aastep(0.0, min(abs(x - pathXg(z)), abs(x - path2g(z))) - ${PISTE_HALF.toFixed(1)});
           vec3 pisteCol = mix(${glc(C.piste2)}, ${glc(C.piste)}, aastep(0.0, sin(z * 3.14159265 / 9.0)));
           vec3 snowCol = mix(${glc(C.shadeSnow)}, ${glc(C.powder)}, aastep(0.86, ny));
           vec3 col = mix(mix(snowCol, pisteCol, piste), rockCol, rock);
