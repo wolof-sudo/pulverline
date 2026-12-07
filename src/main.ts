@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { Skier, emptyInput } from './skier';
 import { gates, pathX, pathYaw, FINISH_Z, START_Z, groundHeight, Z_MAX, X_MIN, X_MAX } from './world';
-import { makeLights, makeMarkers, makeKickers, makeGates, makeArch, type GateView } from './scenery';
-import { loadTextures, setupSky, terrainMaterial, makeTerrain, makeFarMountains, makeSpruces, makeRocks, SUN_DIR, type Tex } from './realistic';
+import { makeMarkers, makeKickers, makeGates, makeArch, type GateView } from './scenery';
+import { setupSky, terrainMaterial, makeTerrain, makeFarMountains, makeTrees, makeRocks, SUN_DIR } from './stylized';
 import { Post } from './post';
 import { Controls, type Device } from './input';
 import {
@@ -54,9 +54,9 @@ document.body.classList.toggle('touch', isTouch);
 
 // ---------- Renderer ----------
 const canvas = $<HTMLCanvasElement>('gl');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'default' });
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.25;
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'default' });
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 const scene = new THREE.Scene();
@@ -87,34 +87,25 @@ let fogBase = 0.00042;
 // ---------- Laden ----------
 async function init() {
   const bar = $('loadbar').firstElementChild as HTMLElement;
-  let tex: Tex;
-  try {
-    tex = await loadTextures(renderer, (f) => (bar.style.width = `${Math.round(f * 85)}%`));
-  } catch (err) {
-    $('loadtxt').textContent = 'Texturen konnten nicht geladen werden. Seite neu laden.';
-    throw err;
-  }
-  $('loadtxt').textContent = 'Baue den Berg …';
-  await new Promise((r) => setTimeout(r, 30));
-  setupSky(scene, renderer, tex);
+  const step = async (f: number, txt: string) => { bar.style.width = `${f}%`; $('loadtxt').textContent = txt; await new Promise((r) => setTimeout(r, 16)); };
+  await step(10, 'Baue den Berg …');
+  ({ hemi, sun } = setupSky(scene));
   fogBase = (scene.fog as THREE.FogExp2).density;
-  ({ hemi, sun } = makeLights(scene));
-  hemi.intensity = 0.55;
-  sun.intensity = 2.4;
-  sun.color.set(0xfff4e6);
-
-  const tmat = terrainMaterial(tex);
-  scene.add(makeTerrain(tmat, isTouch ? 3.5 : 2.5));
+  const tmat = terrainMaterial();
+  scene.add(makeTerrain(tmat, isTouch ? 4 : 3.5));
+  await step(40, 'Setze Bäume und Felsen …');
   scene.add(makeFarMountains(tmat));
-  scene.add(makeSpruces(tex, isTouch ? 0.6 : 1));
-  scene.add(makeRocks(tex));
-  scene.add(makeMarkers(), makeKickers(tmat));
+  scene.add(makeTrees(isTouch ? 0.7 : 1));
+  scene.add(makeRocks());
+  await step(70, 'Stecke die Tore …');
+  const kickMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9 });
+  scene.add(makeMarkers(), makeKickers(kickMat));
   gateViews = makeGates();
   gateViews.forEach((g) => scene.add(g.group));
   scene.add(makeArch(START_Z, 'PULVERLINE', 'START', '#10233f'));
   scene.add(makeArch(FINISH_Z, 'ZIEL', 'PULVERLINE', '#d52b1e'));
 
-  tunnel = new Tunnel(tex);
+  tunnel = new Tunnel();
   scene.add(tunnel.group);
   const [h1, h2, h3] = tunnel.holes();
   const u = tmat.userData.uniforms;
@@ -142,7 +133,7 @@ async function init() {
 
 function applyQuality() {
   const dpr = window.devicePixelRatio || 1;
-  const pr = quality === 'hoch' ? Math.min(dpr, 1.5) : quality === 'mittel' ? Math.min(dpr, 1.2) : Math.min(dpr, 1) * 0.8;
+  const pr = quality === 'hoch' ? Math.min(dpr, 2) : quality === 'mittel' ? Math.min(dpr, 1.5) : Math.min(dpr, 1);
   renderer.setPixelRatio(pr);
   const shadows = quality !== 'niedrig';
   if (renderer.shadowMap.enabled !== shadows) {
@@ -158,8 +149,8 @@ function applyQuality() {
     sun.shadow.map?.dispose(); sun.shadow.map = null;
   }
   post.enabled = quality !== 'niedrig';
-  post.bloom.enabled = quality === 'hoch';
-  post.setSamples(quality === 'hoch' ? 4 : 2);
+  post.bloom.enabled = false;
+  post.setSamples(4);
   snow.points.visible = quality !== 'niedrig';
   $('qualBtn').textContent = `Grafik: ${QLABEL[quality]}`;
   try { localStorage.setItem(QUAL_KEY, quality); } catch { /* egal */ }
@@ -761,9 +752,8 @@ function tick(dt: number, render: boolean) {
   sun.position.copy(focus).addScaledVector(SUN_DIR, 150);
   sun.target.position.copy(focus);
   const dk = tunnel.darkness;
-  sun.intensity = 2.4 * (1 - dk * 0.97);
-  hemi.intensity = 0.55 * (1 - dk * 0.9);
-  scene.environmentIntensity = 0.55 * (1 - dk * 0.85);
+  sun.intensity = 2.1 * (1 - dk * 0.97);
+  hemi.intensity = 1.45 * (1 - dk * 0.9);
   post.grade.uniforms.uDark.value = dk;
 
   // HUD

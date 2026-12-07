@@ -1,6 +1,3 @@
-Pulverline – Texturen und Himmel
-Alle Bildquellen sind CC0 (gemeinfrei):
-- Schnee, Fels, Rinde: ambientCG (https://ambientcg.com) und Poly Haven (https://polyhaven.com)
-- Himmel (HDRI): Poly Haven (https://polyhaven.com)
-Bezogen über den GitHub-Spiegel "zuujis-cc0", fürs Web verkleinert und als WebP gepackt.
+Pulverline
+Grafik: komplett im Code erzeugt (Low-Poly, Vertex-Farben), keine fremden Bilddateien.
 3D-Engine: three.js (MIT). Schrift: Archivo (SIL Open Font License, Google Fonts).

@@ -52,7 +52,7 @@ export class RiderModel {
 
   constructor(c: RiderColors = DEFAULT_COLORS, ghost = false) {
     const mat = (color: number, rough = 0.75, metal = 0) => {
-      const m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal });
+      const m = new THREE.MeshStandardMaterial({ color, roughness: rough, metalness: metal, flatShading: true });
       if (ghost) { m.transparent = true; m.opacity = 0.3; m.depthWrite = false; }
       this.mats.push(m);
       return m;

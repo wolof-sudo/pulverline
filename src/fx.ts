@@ -22,7 +22,7 @@ export class Spray {
       uniforms: { uScale: { value: 600 } },
       vertexShader: `attribute float life; attribute float psize; varying float vLife; uniform float uScale;
         void main(){ vLife = life; vec4 mv = modelViewMatrix * vec4(position,1.); gl_Position = projectionMatrix*mv;
-          gl_PointSize = life > 0. ? psize * uScale / -mv.z * (1.4 - life*0.4) : 0.; }`,
+          gl_PointSize = life > 0. ? min(48.0, psize * uScale / -mv.z * (1.4 - life*0.4)) : 0.; }`,
       fragmentShader: `varying float vLife; void main(){ vec2 d = gl_PointCoord-0.5; float r = length(d);
           if(r>0.5) discard; float a = smoothstep(0.5,0.05,r) * min(vLife*2.5,1.) * 0.7;
           gl_FragColor = vec4(vec3(0.97,0.98,1.0), a); }`,

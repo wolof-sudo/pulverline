@@ -4,7 +4,6 @@
 import * as THREE from 'three';
 import { baseHeight, pathX, PISTE_HALF, groundHeight } from './world';
 import type { Skier, Input } from './skier';
-import type { Tex } from './realistic';
 
 const R = 2.7;          // Rohr-Radius
 const UP = new THREE.Vector3(0, 1, 0);
@@ -64,11 +63,9 @@ export class Tunnel {
   private tmp = new THREE.Vector3();
   private lens: Record<string, number> = {};
 
-  constructor(tex: Tex) {
-    const rockMat = new THREE.MeshStandardMaterial({ map: tex.rock.clone(), side: THREE.BackSide, roughness: 1, color: 0x8a8378 });
-    rockMat.map!.repeat.set(30, 3); rockMat.map!.needsUpdate = true;
-    const woodTex = tex.bark.clone(); woodTex.repeat.set(1, 2); woodTex.needsUpdate = true;
-    const woodMat = new THREE.MeshStandardMaterial({ map: woodTex, color: 0xa27a52, roughness: 0.9 });
+  constructor() {
+    const rockMat = new THREE.MeshStandardMaterial({ side: THREE.BackSide, roughness: 1, color: 0x6f6870, flatShading: true });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x8a5a36, roughness: 0.9, flatShading: true });
     const lanternMat = new THREE.MeshStandardMaterial({ color: 0x2a1a08, emissive: 0xffa040, emissiveIntensity: 3 });
     for (const [name, c] of Object.entries(curves)) {
       const len = c.getLength();
@@ -165,7 +162,7 @@ export class Tunnel {
     this.waterfall = wf;
     this.group.add(wf);
     // Felswand über dem Ausgang, gefrorener Teich davor
-    const cliffMat = new THREE.MeshStandardMaterial({ map: tex.rock, color: 0x9a9fa8, roughness: 0.95 });
+    const cliffMat = new THREE.MeshStandardMaterial({ color: 0x737a8c, roughness: 0.95, flatShading: true });
     // Felswand mit Öffnung: zwei Seitenblöcke und ein Sturz darüber, der Stollen kommt mittendrin raus
     const floorY = ex.y - R + 0.35;
     const ang = Math.atan2(et.x, et.z);
