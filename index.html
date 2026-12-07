@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Pulverline</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M2 26 L16 6 L30 26Z' fill='%230d1b3d'/%3E%3Cpath d='M11 13 L16 6 L21 13 L18 12 L16 14 L14 12Z' fill='white'/%3E%3C/svg%3E" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,800;1,800&family=Barlow:wght@500;600;700&display=swap" rel="stylesheet" />
+<style>
+/*
+VOICE: knackig, sportlich, wie eine TV-Grafik bei einem Skirennen.
+IDEA: Zeitnehmer-Einblendungen auf dem Bildschirm, Rest gehört dem Berg.
+PICTURE: das Spiel selbst, Vollbild.
+COLOUR and TYPE: tiefes Nachtblau #0d1b3d, Weiss, Akzent Orange #ff6a2b (Pistenstangen); Barlow Condensed für Zahlen.
+LAYOUT: Zeit oben Mitte, Tempo unten links, Boost unten Mitte, Tricks in der Mitte.
+*/
+:root{--navy:#0d1b3d;--navy2:rgba(13,27,61,.78);--ink:#fff;--acc:#ff6a2b;--ok:#3ddc97;--bad:#ff4d5e;color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#cfe0f1;font:16px/1.4 Barlow,system-ui,sans-serif;color:var(--ink)}
+canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
+canvas#speed{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+.num{font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:.01em}
+#hud{position:fixed;inset:0;pointer-events:none;opacity:0;transition:opacity .4s}
+#hud.on{opacity:1}
+.pill{background:var(--navy2);backdrop-filter:blur(6px);border-radius:10px;padding:6px 14px;box-shadow:0 6px 24px rgba(13,27,61,.25)}
+#timebox{position:absolute;top:16px;left:50%;transform:translateX(-50%);text-align:center}
+#time{font-size:44px;line-height:1}
+#sub{font-size:14px;opacity:.85;margin-top:2px;white-space:nowrap}
+#split{position:absolute;top:96px;left:50%;transform:translateX(-50%);font-size:24px;padding:2px 12px;opacity:0;transition:opacity .3s}
+#split.show{opacity:1}
+#best{position:absolute;top:16px;right:16px;text-align:right;font-size:14px}
+#best b{display:block;font-size:24px}
+#speedbox{position:absolute;left:18px;bottom:18px;display:flex;align-items:baseline;gap:6px}
+#kmh{font-size:64px;line-height:.9}
+#speedbox span{font-size:16px;opacity:.8}
+#boostbox{position:absolute;bottom:22px;left:50%;transform:translateX(-50%);width:min(360px,60vw);text-align:center}
+#boostbox .lbl{font-size:13px;opacity:.85;margin-bottom:4px;white-space:nowrap}
+#boostbar{height:12px;border-radius:6px;background:rgba(13,27,61,.55);overflow:hidden;border:1px solid rgba(255,255,255,.35)}
+#boostfill{height:100%;width:30%;background:linear-gradient(90deg,#ffb36b,var(--acc));transition:width .1s}
+#boostbox.full #boostfill{box-shadow:0 0 14px var(--acc)}
+#score{position:absolute;bottom:18px;right:18px;text-align:right}
+#score b{display:block;font-size:34px;line-height:1}
+#score span{font-size:13px;opacity:.85}
+#tricks{position:absolute;top:30%;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:6px}
+.trick{font-family:"Barlow Condensed",sans-serif;font-weight:800;font-style:italic;font-size:38px;text-shadow:0 3px 14px rgba(13,27,61,.5);animation:pop 1.6s ease-out forwards;white-space:nowrap}
+.trick small{display:block;text-align:center;font:600 15px Barlow,sans-serif;font-style:normal;opacity:.9}
+.trick.bad{color:#ffd1d6}
+@keyframes pop{0%{transform:scale(.6);opacity:0}12%{transform:scale(1.08);opacity:1}25%{transform:scale(1)}80%{opacity:1}100%{opacity:0;transform:translateY(-30px)}}
+#count{position:absolute;top:38%;left:50%;transform:translate(-50%,-50%);font-size:140px;text-shadow:0 6px 30px rgba(13,27,61,.45)}
+#charge{position:absolute;left:50%;top:62%;transform:translateX(-50%);width:90px;height:6px;border-radius:3px;background:rgba(13,27,61,.4);opacity:0}
+#charge i{display:block;height:100%;width:0;background:#fff;border-radius:3px}
+.panel{position:fixed;inset:0;display:grid;place-items:center;padding:16px;background:linear-gradient(180deg,rgba(13,27,61,.15),rgba(13,27,61,.55));transition:opacity .35s}
+.panel.hide{opacity:0;pointer-events:none}
+.card{width:min(560px,100%);background:var(--navy2);backdrop-filter:blur(10px);border-radius:18px;padding:28px 30px;box-shadow:0 20px 60px rgba(13,27,61,.4)}
+h1{font:italic 800 clamp(52px,9vw,84px)/0.95 "Barlow Condensed",sans-serif;margin:0;letter-spacing:-.01em}
+h1 em{color:var(--acc);font-style:inherit}
+.tag{font-size:17px;opacity:.9;margin:8px 0 18px}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:7px 14px;font-size:15px;margin-bottom:20px;align-items:center}
+kbd{display:inline-block;min-width:30px;text-align:center;font:700 13px Barlow,sans-serif;background:#fff;color:var(--navy);border-radius:6px;padding:4px 7px;box-shadow:0 2px 0 #9fb0cf;margin-right:3px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+button{font:700 17px Barlow,sans-serif;border:0;border-radius:10px;padding:12px 22px;min-height:44px;cursor:pointer;color:var(--navy);background:#fff}
+button.go{background:var(--acc);color:#fff;font-size:19px;padding:12px 28px}
+button.ghost{background:transparent;color:#fff;border:1.5px solid rgba(255,255,255,.5)}
+button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.note{font-size:13px;opacity:.75;margin-top:14px}
+#results .big{font-size:64px;line-height:1;margin:6px 0}
+#results table{width:100%;border-collapse:collapse;margin:10px 0 18px;font-size:16px}
+#results td{padding:5px 0;border-bottom:1px solid rgba(255,255,255,.15)}
+#results td:last-child{text-align:right;font-family:"Barlow Condensed",sans-serif;font-weight:800;font-size:20px;white-space:nowrap}
+.pb{color:var(--ok)}
+@media(max-width:600px){#time{font-size:34px}#kmh{font-size:44px}.card{padding:22px}#best{display:none}}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<canvas id="speed"></canvas>
+<div id="hud">
+  <div id="timebox" class="pill"><div id="time" class="num">0:00.00</div><div id="sub">Tor 0/0</div></div>
+  <div id="split" class="pill num"></div>
+  <div id="best" class="pill">Bestzeit<b class="num" id="bestv">–</b></div>
+  <div id="speedbox" class="pill"><div id="kmh" class="num">0</div><span>km/h</span></div>
+  <div id="boostbox"><div class="lbl">Boost <kbd>Shift</kbd> · Tricks laden auf</div><div id="boostbar"><div id="boostfill"></div></div></div>
+  <div id="score" class="pill"><b class="num" id="pts">0</b><span>Trick-Punkte</span></div>
+  <div id="tricks"></div>
+  <div id="count" class="num"></div>
+  <div id="charge"><i></i></div>
+</div>
+
+<div id="menu" class="panel">
+  <div class="card">
+    <h1>Pulver<em>line</em></h1>
+    <p class="tag">Ein Hang, 1,5 km, 19 Tore. Carve sauber, spring über die Kicker und lade mit Tricks deinen Boost. Dein Geist fährt mit.</p>
+    <div class="keys">
+      <div><kbd>←</kbd><kbd>→</kbd></div><div>Carven · in der Luft drehen</div>
+      <div><kbd>↑</kbd></div><div>Hocke (schneller) · in der Luft Frontflip</div>
+      <div><kbd>↓</kbd></div><div>Bremsen · in der Luft Backflip</div>
+      <div><kbd>Space</kbd></div><div>Halten zum Laden, loslassen zum Springen</div>
+      <div><kbd>Shift</kbd></div><div>Boost · in der Luft Grab</div>
+      <div><kbd>R</kbd><kbd>Enter</kbd></div><div>Zurück zum letzten Tor · Neustart</div>
+    </div>
+    <div class="row">
+      <button class="go" id="startBtn">Rennen starten</button>
+      <button class="ghost" id="qualBtn">Grafik: Hoch</button>
+      <button class="ghost" id="muteBtn">Ton: An</button>
+    </div>
+    <p class="note" id="touchNote">Auch WASD geht. Auf Touch-Geräten gibt es noch keine Steuerung.</p>
+  </div>
+</div>
+
+<div id="results" class="panel hide">
+  <div class="card">
+    <div style="opacity:.85">Ziel</div>
+    <div class="big num" id="rTime">0:00.00</div>
+    <div id="rPb" class="pb"></div>
+    <table>
+      <tr><td>Fahrzeit</td><td id="rRaw"></td></tr>
+      <tr><td>Verpasste Tore (+2 s)</td><td id="rMiss"></td></tr>
+      <tr><td>Trick-Punkte</td><td id="rPts"></td></tr>
+      <tr><td>Höchsttempo</td><td id="rMax"></td></tr>
+      <tr><td>Stürze</td><td id="rCrash"></td></tr>
+    </table>
+    <div class="row"><button class="go" id="againBtn">Nochmal <kbd>Enter</kbd></button></div>
+  </div>
+</div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
