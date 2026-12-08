@@ -74,7 +74,12 @@ const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 12000);
 
 type Quality = 'niedrig' | 'mittel' | 'hoch';
 const QUAL_KEY = 'pulverline.quality';
-let quality: Quality = (localStorage.getItem(QUAL_KEY) as Quality) || (isTouch ? 'mittel' : 'hoch');
+// Schwaches Gerät (wenig Speicher oder Kerne, z.B. ältere Handys): kleinere Sichtweite, weniger Bäume, Grafik Niedrig
+const navInfo = navigator as Navigator & { deviceMemory?: number };
+const weakDevice = (navInfo.deviceMemory ?? 8) <= 3 || (navigator.hardwareConcurrency ?? 8) <= 4 && isTouch;
+let quality: Quality = (localStorage.getItem(QUAL_KEY) as Quality) || (weakDevice ? 'niedrig' : isTouch ? 'mittel' : 'hoch');
+/** Dynamische Auflösung: wird kurz zu langsam, sinkt zuerst die Pixelzahl (bis 60 %), erst dann die Grafikstufe. */
+let resScale = 1, fastFor = 0;
 const QLABEL: Record<Quality, string> = { niedrig: 'Niedrig', mittel: 'Mittel', hoch: 'Hoch' };
 
 // ---------- Spielstand ----------
@@ -136,11 +141,11 @@ async function init() {
   fogBase = (scene.fog as THREE.FogExp2).density;
   const tmat = terrainMaterial(true);
   const farMat = terrainMaterial(false, tmat);
-  terrain = new Terrain(tmat, isTouch ? 4 : 3.5, isTouch ? 420 : 560);
+  terrain = new Terrain(tmat, weakDevice ? 5 : isTouch ? 4 : 3.5, weakDevice ? 320 : isTouch ? 420 : 560);
   scene.add(terrain.group);
   await step(40, 'Setze Bäume und Felsen …');
   const far = makeFarMountains(farMat); farM = far;
-  forest = new Forest(isTouch ? 0.7 : 1, isTouch ? 150 : 220, isTouch ? 750 : 1000);
+  forest = new Forest(weakDevice ? 0.5 : isTouch ? 0.7 : 1, weakDevice ? 110 : isTouch ? 150 : 220, weakDevice ? 600 : isTouch ? 750 : 1000);
   const treesG = forest.group;
   const rocksM = makeRocks();
   scene.add(far, treesG, rocksM);
@@ -234,7 +239,7 @@ const _sr = new THREE.Vector3(), _su = new THREE.Vector3(), _sf = new THREE.Vect
 function applyQuality() {
   const dpr = window.devicePixelRatio || 1;
   const pr = quality === 'hoch' ? Math.min(dpr, 3) : quality === 'mittel' ? Math.min(dpr, 2) : Math.min(dpr, 1.25);
-  renderer.setPixelRatio(pr);
+  renderer.setPixelRatio(Math.max(0.75, pr * resScale));
   const shadows = quality !== 'niedrig';
   if (renderer.shadowMap.enabled !== shadows) {
     renderer.shadowMap.enabled = shadows;
@@ -250,7 +255,7 @@ function applyQuality() {
   }
   post.enabled = quality !== 'niedrig';
   post.bloom.enabled = false;
-  post.setSamples(4);
+  post.setSamples(quality === 'hoch' ? 4 : isTouch ? 2 : 4);
   snow.points.visible = quality !== 'niedrig';
   $('qualBtn').textContent = `Grafik: ${QLABEL[quality]}`;
   try { localStorage.setItem(QUAL_KEY, quality); } catch { /* egal */ }
@@ -618,7 +623,7 @@ function buildMenu() {
   $('mFree').addEventListener('click', () => startRun(null));
   document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closePanels));
   $('qualBtn').addEventListener('click', () => {
-    quality = quality === 'hoch' ? 'niedrig' : quality === 'niedrig' ? 'mittel' : 'hoch';
+    quality = quality === 'hoch' ? 'niedrig' : quality === 'niedrig' ? 'mittel' : 'hoch'; resScale = 1;
     applyQuality();
   });
   $('muteBtn').addEventListener('click', toggleMute);
@@ -873,7 +878,7 @@ function updateCamera(dt: number, t: number) {
     camera.position.copy(camPos);
     camera.lookAt(skier.pos.x + Math.sin(camYaw) * 14, skier.pos.y + 1.2, skier.pos.z + Math.cos(camYaw) * 14);
     fov += (66 - fov) * Math.min(1, dt * 3);
-    camera.fov = fov; camera.updateProjectionMatrix();
+    camera.fov = fovFor(fov); camera.updateProjectionMatrix();
     camY = skier.pos.y;
     return;
   }
@@ -909,7 +914,14 @@ function updateCamera(dt: number, t: number) {
   camera.rotateZ(camRoll);
   const wantFov = 68 + Math.max(0, Math.min(1, (v - 8) / 26)) * 20 + (skier.boosting ? 6 : 0);
   fov += (wantFov - fov) * Math.min(1, dt * 3);
-  camera.fov = fov; camera.updateProjectionMatrix();
+  camera.fov = fovFor(fov); camera.updateProjectionMatrix();
+}
+/** Hochformat: gleiche Breite im Bild wie quer, sonst sieht man am Handy hochkant nur einen Schlitz. */
+function fovFor(f: number) {
+  const a = camera.aspect;
+  if (a >= 1.25) return f;
+  const h = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(f) / 2) * 1.25);
+  return Math.min(95, THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(h / 2) / a)));
 }
 
 /** Fahrer in der Lobby in den freien Bereich zwischen Menü und offenem Fenster schieben. */
@@ -1151,10 +1163,15 @@ function tick(dt: number, render: boolean) {
   if (paused) { controls.read(); if (render) post.render(scene, camera); return; }
   time += dt;
   frameAvg += (dt * 1000 - frameAvg) * 0.05;
-  if (quality !== 'niedrig' && state === 'run' && !manual && frameAvg > 24) {
-    slowFor += dt;
-    if (slowFor > 3) { quality = quality === 'hoch' ? 'mittel' : 'niedrig'; applyQuality(); note(`Grafik auf ${QLABEL[quality]} gestellt, damit es flüssig läuft`); slowFor = 0; frameAvg = 16; }
-  } else slowFor = 0;
+  if (state === 'run' && !manual && frameAvg > 21) {
+    slowFor += dt; fastFor = 0;
+    if (slowFor > 1.5 && resScale > 0.62) { resScale = Math.max(0.6, resScale - 0.1); applyQuality(); slowFor = 0; frameAvg = 16; }
+    else if (slowFor > 3 && quality !== 'niedrig') { quality = quality === 'hoch' ? 'mittel' : 'niedrig'; resScale = 0.8; applyQuality(); note(`Grafik auf ${QLABEL[quality]} gestellt, damit es flüssig läuft`); slowFor = 0; frameAvg = 16; }
+  } else if (state === 'run' && !manual && frameAvg < 17.5 && resScale < 1) {
+    // läuft wieder locker: Schärfe langsam zurückholen
+    fastFor += dt; slowFor = 0;
+    if (fastFor > 6) { resScale = Math.min(1, resScale + 0.1); applyQuality(); fastFor = 0; }
+  } else { slowFor = 0; fastFor = 0; }
 
   const inp = state === 'menu' ? emptyInput() : controls.read();
   if (state === 'menu') controls.read(); // Controller-Knöpfe auch im Menü

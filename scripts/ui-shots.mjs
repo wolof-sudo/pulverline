@@ -3,7 +3,9 @@ import puppeteer from 'puppeteer-core';
 const tag = process.argv[2] || 'ui';
 const b = await puppeteer.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const errs = [];
-for (const dev of [{ n: 'desk', w: 1280, h: 720, touch: false }, { n: 'phone', w: 844, h: 390, touch: true }]) {
+const DEVS = { desk: { n: 'desk', w: 1280, h: 720, touch: false }, phone: { n: 'phone', w: 844, h: 390, touch: true }, hoch: { n: 'hoch', w: 390, h: 844, touch: true }, tablet: { n: 'tablet', w: 1024, h: 768, touch: true } };
+const want = (process.argv[3] || 'desk,phone').split(',');
+for (const dev of want.map((k) => DEVS[k])) {
   const p = await b.newPage();
   p.on('pageerror', (e) => errs.push(dev.n + ': ' + e.message));
   await p.setViewport({ width: dev.w, height: dev.h, deviceScaleFactor: 2, isMobile: dev.touch, hasTouch: dev.touch });
