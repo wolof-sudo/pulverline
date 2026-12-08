@@ -60,7 +60,11 @@ export class Lift {
   private up = new Line(false);
   private down = new Line(true);
   private chairs: THREE.InstancedMesh;
-  private nChairs: number;
+  nChairs: number;
+  /** Fahrtrichtung beim Einstieg (waagrecht) */
+  boardDir = new THREE.Vector3();
+  /** Standorte der Stationshäuser (Vorderseite schaut zum Umlenkrad) */
+  stationSpots: { x: number; y: number; z: number; yaw: number }[] = [];
   private u0 = 0;
   private speed = IDLE_SPEED;
   private s = 0;           // Position des eigenen Sessels auf der Bergfahrt
@@ -76,7 +80,7 @@ export class Lift {
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 });
     // Masten
     const parts: THREE.BufferGeometry[] = [];
-    const steel = 0x5b6478, dark = 0x2c3240, red = 0xd52b1e, wood = 0x8a5a36, roof = 0x3c4458;
+    const steel = 0x5b6478, dark = 0x2c3240, red = 0xd52b1e, roof = 0x3c4458;
     liftTowers.forEach((t, i) => {
       const station = i === 0 || i === liftTowers.length - 1;
       const a = liftCable[Math.max(0, i - 1)], b = liftCable[Math.min(liftCable.length - 1, i + 1)];
@@ -98,11 +102,9 @@ export class Lift {
         const back = top ? 1 : -1; // Haus liegt hinter dem Rad (oben bergseitig, unten talseitig)
         // Haus auf den Boden setzen (Gelände ist dort nicht flach)
         const hx = t.x + Math.sin(yaw) * back * 6.5, hz = t.z + Math.cos(yaw) * back * 6.5;
-        const gy = Math.min(baseHeight(hx, hz), baseHeight(hx + 4, hz), baseHeight(hx - 4, hz), baseHeight(hx, hz + 4), baseHeight(hx, hz - 4)) - t.y - 0.5;
-        const wall = 5 - gy;
-        put(new THREE.BoxGeometry(9, wall, 8).translate(0, gy + wall / 2, back * 6.5), wood);
-        put(new THREE.BoxGeometry(9.2, 0.6, 8.2).translate(0, 1.6, back * 6.5), 0xe9eef6);
-        put(new THREE.CylinderGeometry(0.01, 7.2, 2.4, 4, 1).rotateY(Math.PI / 4).scale(1, 1, 1.25).translate(0, 6.2, back * 6.5), red);
+        // Das Haus selbst kommt aus Blender (buildings.ts, Objekt 'station'); hier nur der Platz dafür
+        const gy = Math.max(baseHeight(hx, hz), baseHeight(hx + 4, hz), baseHeight(hx - 4, hz), baseHeight(hx, hz + 4), baseHeight(hx, hz - 4));
+        this.stationSpots.push({ x: hx, y: gy, z: hz, yaw: yaw + (top ? Math.PI : 0) });
         put(new THREE.BoxGeometry(OFF * 2 + 1.8, 0.5, 3).translate(0, t.h + 0.3, 0), roof);
         put(new THREE.CylinderGeometry(OFF + 0.3, OFF + 0.3, 0.3, 20).translate(0, t.h - 0.1, 0), dark);
         put(new THREE.CylinderGeometry(0.5, 0.6, t.h, 8).translate(0, t.h / 2, back * 1.6), steel);
@@ -149,6 +151,7 @@ export class Lift {
     const b0 = liftCable[0], b1 = liftCable[1];
     const d = this.tmp.set(b1.x - b0.x, 0, b1.z - b0.z).normalize();
     this.board.set(b0.x - d.x * 3, 0, b0.z - d.z * 3);
+    this.boardDir.copy(d);
     this.board.y = baseHeight(this.board.x, this.board.z);
     this.updateChairs();
   }
@@ -171,6 +174,17 @@ export class Lift {
     this.chairs.instanceMatrix.needsUpdate = true;
   }
   private tmpScale = new THREE.Vector3(1, 1, 1);
+
+  /** Sitzplatz von Sessel i (für Mitfahrer). Gibt den Yaw zurück, oder null auf der Talfahrt / beim eigenen Sessel. */
+  seat(i: number, out: THREE.Vector3): number | null {
+    if (this.riding && i === 0) return null;
+    const L = this.up.len + this.down.len;
+    const u = (((this.u0 + i * SPACING) % L) + L) % L;
+    if (u < 6 || u > this.up.len - 6) return null;
+    this.up.at(u, out, this.dir);
+    out.y -= 0.35;
+    return Math.atan2(this.dir.x, this.dir.z);
+  }
 
   /** Nah genug an der Talstation zum Einsteigen? */
   canBoard(skier: Skier) {

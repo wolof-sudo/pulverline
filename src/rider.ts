@@ -264,6 +264,8 @@ export class RiderModel {
   flicker(t: number, on = 1) {
     this.flames.forEach((f, i) => { const s = (0.7 + 0.3 * Math.sin(t * 40 + i * 2)) * on; f.scale.set(1, Math.max(0.01, s), 1); });
   }
+  /** Ohne Ski und Stöcke (Leute auf der Terrasse). */
+  hideGear() { this.skis.visible = false; this.board.visible = false; this.poles.forEach((p) => (p.visible = false)); }
   setGoggle(color: number) { this.paint.goggle.color.setHex(color); }
   setBoard(on: boolean) {
     this.isBoard = on;

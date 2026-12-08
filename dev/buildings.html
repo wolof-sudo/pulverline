@@ -1,0 +1,19 @@
+<!DOCTYPE html><html><body style="margin:0"><canvas id="c" style="width:100vw;height:100vh;display:block"></canvas>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+const r = new THREE.WebGLRenderer({ canvas: document.getElementById('c'), antialias: true });
+r.setPixelRatio(devicePixelRatio); r.setSize(innerWidth, innerHeight, false);
+const sc = new THREE.Scene(); sc.background = new THREE.Color(0x9cc3ea);
+sc.add(new THREE.HemisphereLight(0xffffff, 0x8899aa, 1.4));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(-6, 10, 8); sc.add(sun);
+const cam = new THREE.PerspectiveCamera(35, innerWidth / innerHeight, 0.1, 200);
+const g = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.MeshStandardMaterial({ color: 0xf2f5fa })); g.rotation.x = -Math.PI / 2; sc.add(g);
+const gl = await new GLTFLoader().loadAsync('/models/buildings.glb');
+window.show = (name, az = 0.6, dist = 30, h = 8) => {
+  sc.children.filter(o => o.userData.b).forEach(o => sc.remove(o));
+  const o = gl.scene.getObjectByName(name).clone(); o.userData.b = true; sc.add(o);
+  cam.position.set(Math.sin(az) * dist, h, Math.cos(az) * dist); cam.lookAt(0, 3.5, 0); r.render(sc, cam);
+};
+window.ready = true;
+</script></body></html>

@@ -125,7 +125,7 @@ function hillHeight(x: number, z: number) {
 }
 
 /** Höhe ohne Kicker (das ist das Gelände-Mesh). */
-export function baseHeight(x: number, z: number) {
+function rawHeight(x: number, z: number) {
   const d1 = x - pathX(z), d2 = x - path2X(z);
   const e = Math.max(0, Math.min(Math.abs(d1), Math.abs(d2)) - PISTE_HALF);
   // weiches Minimum der beiden Täler: dazwischen entsteht ein Grat
@@ -137,6 +137,48 @@ export function baseHeight(x: number, z: number) {
   const rolls = Math.sin(z * 0.041 + Math.sin(x * 0.03)) * 0.5;
   const bumps = (n1 + rolls) * (0.55 + 0.6 * offPiste) + n2 + n3;
   return baseZ(z) + valley + bumps + hillHeight(x, z);
+}
+
+// ---------- Häuser ----------
+// Jedes Haus steht auf einer eingeebneten Fläche (Pad), damit es am steilen Hang nicht schwebt.
+export interface Building { kind: 'restaurant' | 'hut'; x: number; z: number; yaw: number; y: number; x0: number; x1: number; z0: number; z1: number; top: number; padR: number; }
+// Grundriss im Modell (Vorderseite = +z): x ±hx, z von zb bis zf
+const BKIND = { restaurant: { hx: 6.6, zb: -6.1, zf: 11.2, top: 13.5 }, hut: { hx: 4.6, zb: -3.6, zf: 4.4, top: 6.5 } };
+function makeBuilding(kind: Building['kind'], cx: number, z: number, facePlusX: boolean): Building {
+  const k = BKIND[kind], s = facePlusX ? 1 : -1;
+  // Mitte des Grundrisses liegt bei cx; Ursprung des Modells entsprechend verschoben
+  const mid = (k.zb + k.zf) / 2, x = cx - s * mid;
+  const xa = x + s * k.zb, xb = x + s * k.zf;
+  const half = Math.max(k.hx, (k.zf - k.zb) / 2);
+  const y = rawHeight(cx, z);
+  return { kind, x, z, yaw: s * Math.PI / 2, y, x0: Math.min(xa, xb), x1: Math.max(xa, xb), z0: z - k.hx, z1: z + k.hx, top: y + k.top, padR: half * 1.25 + 1 };
+}
+export const buildings: Building[] = [
+  makeBuilding('restaurant', pathX(-58) - 36, -58, true),   // Bergrestaurant links vom Start, Terrasse zur Piste
+  makeBuilding('hut', path2X(420) - 34, 420, true),           // Waldhütte an der Waldabfahrt
+  makeBuilding('hut', pathX(1525) - 33, 1525, true),          // Talhütte beim Ziel
+];
+// eingeebnete Plätze für die Stationshäuser der Sesselbahn (werden weiter unten gefüllt)
+const stationPads: { x: number; z: number; y: number; r: number }[] = [];
+export function baseHeight(x: number, z: number) {
+  const h = rawHeight(x, z);
+  let out = h;
+  for (const p of stationPads) {
+    const d = Math.hypot(x - p.x, z - p.z);
+    if (d > p.r + 12) continue;
+    out = p.y + (out - p.y) * smooth(p.r, p.r + 12, d);
+  }
+  for (const b of buildings) {
+    const d = Math.hypot(x - (b.x0 + b.x1) / 2, z - b.z);
+    if (d > b.padR + 14) continue;
+    const t = smooth(b.padR, b.padR + 14, d);
+    out = b.y - 0.05 + (out - b.y + 0.05) * t;
+  }
+  return out;
+}
+export function inBuilding(x: number, z: number, margin: number) {
+  for (const b of buildings) if (x > b.x0 - margin && x < b.x1 + margin && z > b.z0 - margin && z < b.z1 + margin) return true;
+  return false;
 }
 
 // ---------- Kicker ----------
@@ -244,6 +286,14 @@ function liftCtrl(z: number): [number, number] {
 }
 export const liftCtrlPts: [number, number][] = [];
 for (let i = 0; i <= 28; i++) liftCtrlPts.push(liftCtrl(LIFT_BOTTOM_Z + (LIFT_TOP_Z - LIFT_BOTTOM_Z) * (i / 28)));
+// Stationshäuser: 6.5 m hinter dem Umlenkrad (unten talseitig, oben bergseitig), Mitte des Hauses ~2 m weiter
+// (Haus liegt vom Nachbarmast weg, wie in lift.ts)
+for (const [i, j] of [[0, 1], [liftCtrlPts.length - 1, liftCtrlPts.length - 2]]) {
+  const [x, z] = liftCtrlPts[i], [x2, z2] = liftCtrlPts[j];
+  const l = Math.hypot(x2 - x, z2 - z), dx = (x2 - x) / l, dz = (z2 - z) / l;
+  const hx = x - dx * 6.5, hz = z - dz * 6.5;
+  stationPads.push({ x: hx, z: hz, y: rawHeight(hx, hz), r: 8 });
+}
 export const liftTowers: LiftTower[] = [];
 {
   const pts = liftCtrlPts;
@@ -322,6 +372,7 @@ export const rocks: Rock[] = [];
     const e = d - PISTE_HALF;
     if (e < 5) continue;
     if (liftDist(x, z) < 7) continue;
+    if (inBuilding(x, z, 5)) continue;
     const n = baseNormal(x, z);
     if (n.y < 0.62) continue; // zu steil: dort sind Felsen
     const dens = smooth(5, 40, e) * (0.55 + 0.45 * vnoise(x * 0.03, z * 0.03));
@@ -364,6 +415,7 @@ export const rocks: Rock[] = [];
     const x = X_MIN + R() * (X_MAX - X_MIN);
     const e = pisteDist(x, z) - PISTE_HALF;
     if (e < 10) continue;
+    if (inBuilding(x, z, 4)) continue;
     const n = baseNormal(x, z);
     if (n.y > 0.75 && R() > 0.06) continue;
     rocks.push({ x, z, y: baseHeight(x, z) - 0.4, s: 0.8 + R() * 2.8, ry: R() * 6.28 });
@@ -391,5 +443,19 @@ export function hitTree(x: number, z: number, y: number, radius = 0.35): Tree | 
       if (dx * dx + dz * dz < rr * rr && y < t.y + 7 * t.s) return t;
     }
   }
+  // Häuser: Rechteck. Rückgabe als "Baum" mit passendem Mittelpunkt/Radius, damit das Herausschieben stimmt.
+  for (const b of buildings) {
+    if (x < b.x0 - radius || x > b.x1 + radius || z < b.z0 - radius || z > b.z1 + radius || y > b.top) continue;
+    const cx = Math.min(Math.max(x, b.x0), b.x1), cz = Math.min(Math.max(z, b.z0), b.z1);
+    if (cx !== x || cz !== z) {
+      if ((x - cx) ** 2 + (z - cz) ** 2 < radius * radius) { _bt.x = cx; _bt.z = cz; _bt.r = 0; _bt.y = b.top - 7; _bt.s = 1; return _bt; }
+      continue;
+    }
+    const dl = x - b.x0, dr = b.x1 - x, dn = z - b.z0, df = b.z1 - z, m = Math.min(dl, dr, dn, df);
+    const nx = m === dl ? -1 : m === dr ? 1 : 0, nz = nx !== 0 ? 0 : m === dn ? -1 : 1;
+    _bt.x = x - nx; _bt.z = z - nz; _bt.r = 1 + m; _bt.y = b.top - 7; _bt.s = 1;
+    return _bt;
+  }
   return null;
 }
+const _bt: Tree = { x: 0, z: 0, y: 0, s: 1, r: 0 };

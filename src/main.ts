@@ -13,6 +13,8 @@ import {
 import { Tunnel } from './tunnel';
 import { Lift, makeSigns } from './lift';
 import { Minimap } from './minimap';
+import { makeBuildings, updateWindows, addStations, type BuildingSet } from './buildings';
+import { Npcs } from './npcs';
 import { RiderModel, loadRiderParts } from './rider';
 import { Thumbs } from './thumbs';
 import { Spray, Snowfall, Trails, SpeedLines, Sound } from './fx';
@@ -94,6 +96,8 @@ let fogBase = 0.00026;
 let atmos: Atmosphere;
 const outlined: THREE.Object3D[] = [];
 let farM: THREE.Mesh;
+let houses: BuildingSet | null = null;
+let npcs: Npcs;
 
 // ---------- Laden ----------
 async function init() {
@@ -115,6 +119,10 @@ async function init() {
   const treesG = makeTrees(isTouch ? 0.7 : 1);
   const rocksM = makeRocks();
   scene.add(far, treesG, rocksM);
+  try {
+    houses = await makeBuildings('./models/buildings.glb');
+    scene.add(houses.group); outlined.push(houses.group);
+  } catch (e) { console.warn('Häuser nicht geladen', e); }
   const lamps = makeLamps();
   atmos.lamps = lamps.mat;
   scene.add(lamps.group);
@@ -138,6 +146,9 @@ async function init() {
   window.addEventListener('resize', () => minimap.invalidate());
   lift = new Lift();
   scene.add(lift.group);
+  if (houses) addStations(houses, lift.stationSpots);
+  npcs = new Npcs(lift, isTouch ? { skiers: 5, riders: 5 } : { skiers: 7, riders: 8 });
+  scene.add(npcs.group);
   outlined.push(lift.group);
   const deck = makeLobbyDeck(); scene.add(deck); outlined.push(deck);
   {
@@ -641,7 +652,9 @@ const camPos = new THREE.Vector3();
 const alignN = new THREE.Vector3(0, 1, 0);
 const tmpV = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
 
+let camOverride: number[] | null = null; // Tests: feste Kamera [px,py,pz,tx,ty,tz]
 function updateCamera(dt: number, t: number) {
+  if (camOverride) { const c = camOverride; camera.position.set(c[0], c[1], c[2]); camera.lookAt(c[3], c[4], c[5]); return; }
   if (state === 'menu') {
     // Lobby: der eigene Fahrer steht oben am Start, die Kamera schwebt langsam vor ihm
     menuT += dt;
@@ -943,6 +956,7 @@ function tick(dt: number, render: boolean) {
   spray.update(dt);
   trails.update(skier.pos, skier.heading, skier.onGround && !skier.crashed && !skier.frozen && !tunnel.active && state !== 'menu', skier.skid);
   updateCamera(dt, time);
+  npcs.update(dt, time, camera.position);
   snow.points.visible = quality !== 'niedrig' && tunnel.darkness < 0.5;
   snow.update(dt, camera.position, time);
   speedLines.update(dt, state === 'menu' ? 0 : skier.speed * 3.6, skier.boosting);
@@ -961,6 +975,7 @@ function tick(dt: number, render: boolean) {
   sun.target.position.copy(_sf);
   const dk = tunnel.darkness;
   atmos.update(dt);
+  if (houses) updateWindows(houses, atmos.night);
   sun.intensity *= 1 - dk * 0.97;
   hemi.intensity *= 1 - dk * 0.9;
   post.grade.uniforms.uDark.value = dk;
@@ -1000,6 +1015,8 @@ init().catch((e) => { console.error(e); showFatal(`Fehler beim Start: ${e?.messa
   get atmos() { return atmos; },
   get state() { return state; },
   get paused() { return paused; },
+  debugCam(c: number[] | null) { camOverride = c; },
+  get npcs() { return npcs; },
   setPause,
   get ready() { return !!tunnel; },
   startRun: (i: number | null) => startRun(i === null ? null : CAREER[i]),
