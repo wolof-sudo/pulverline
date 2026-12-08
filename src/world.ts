@@ -349,8 +349,34 @@ export function kickerHeight(x: number, z: number) {
   return best;
 }
 
+// ---------- Halfpipe im Snowpark ----------
+// Aus Schnee aufgebaut: flacher Boden (Piste), zwei Wände als Viertelkreis bis fast senkrecht, oben eine Plattform.
+export const PIPE = { z0: 1190, z1: 1420, B: 4, R: 5.2, D: 4.6, deck: 2.5, out: 7 };
+const PIPE_LIP = Math.sqrt(PIPE.R * PIPE.R - (PIPE.R - PIPE.D) ** 2);
+export const pipeX = (z: number) => PARK.x(z);
+/** Querschnitt: Höhe der Wand bei Abstand e vom Rand des flachen Bodens. */
+export function pipeProfile(e: number) {
+  const P = PIPE;
+  if (e <= 0) return 0;
+  if (e < PIPE_LIP) return P.R - Math.sqrt(P.R * P.R - e * e);
+  if (e < PIPE_LIP + P.deck) return P.D;
+  if (e < PIPE_LIP + P.deck + P.out) return P.D * (0.5 + 0.5 * Math.cos(Math.PI * (e - PIPE_LIP - P.deck) / P.out));
+  return 0;
+}
+export const PIPE_HALF = PIPE.B + PIPE_LIP + PIPE.deck + PIPE.out;
+export const PIPE_LIP_D = PIPE.B + PIPE_LIP;
+export function pipeHeight(x: number, z: number) {
+  const P = PIPE;
+  if (z < P.z0 || z > P.z1) return 0;
+  const d = Math.abs(x - PARK.x(z));
+  if (d > PIPE_HALF) return 0;
+  // Ein- und Ausfahrt: Wände wachsen über 16 m aus dem Boden
+  const f = smooth(P.z0, P.z0 + 16, z) * (1 - smooth(P.z1 - 16, P.z1, z));
+  return pipeProfile(d - P.B) * f;
+}
+
 export function groundHeight(x: number, z: number) {
-  return baseHeight(x, z) + kickerHeight(x, z);
+  return baseHeight(x, z) + kickerHeight(x, z) + pipeHeight(x, z);
 }
 
 const _n = new THREE.Vector3();

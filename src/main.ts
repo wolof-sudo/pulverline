@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { Skier, emptyInput, type GrabKind } from './skier';
-import { lifts as worldLifts, rails, pistes, nearestPiste, LEVEL_COLOR, type Piste, gates, pathX, path2X, pathYaw, FINISH_Z, START_Z, groundHeight, Z_MAX, X_MIN, X_MAX } from './world';
-import { makeMarkers, makeKickers, makeGates, makeArch, type GateView } from './scenery';
+import { lifts as worldLifts, rails, pistes, nearestPiste, LEVEL_COLOR, type Piste, gates, pathX, path2X, pathYaw, FINISH_Z, START_Z, groundHeight, Z_MAX, X_MIN, X_MAX, PIPE } from './world';
+import { makeMarkers, makeKickers, makeGates, makeArch, makePipe, type GateView } from './scenery';
 import { Atmosphere, makeLamps, terrainMaterial, Terrain, makeFarMountains, Forest, makeRocks, updateTiles, SUN_DIR } from './stylized';
 import { toonify, addOutlines } from './toon';
 import { Post } from './post';
@@ -166,8 +166,10 @@ async function init() {
   const parkP = pistes.find((p) => p.id === 'park')!;
   const arch3 = makeArch(250, 'SNOWPARK', 'KICKER · RAILS · BOXEN', '#ff7a1a', parkP.x, parkP.half);
   const railsM = makeRails();
-  scene.add(arch1, arch2, arch3, railsM);
-  outlined.push(arch3, railsM);
+  const pipeM = makePipe(kickMat);
+  const arch4 = makeArch(PIPE.z0 - 22, 'HALFPIPE', 'DROP IN · AIRS · SPINS', '#2f6fe0', parkP.x, parkP.half);
+  scene.add(arch1, arch2, arch3, arch4, railsM, pipeM);
+  outlined.push(arch3, arch4, railsM);
   outlined.push(treesG, rocksM, markers, arch1, arch2, lamps.group, ...gateViews.map((g) => g.group));
 
   tunnel = new Tunnel();

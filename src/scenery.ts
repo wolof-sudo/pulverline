@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   X_MIN, X_MAX, Z_MIN, Z_MAX, PISTE_HALF, FINISH_Z,
-  baseHeight, groundHeight, pathX, pistes, nearestPiste, pathYaw, kickers, kickerHeight, gates, trees, rocks, rng,
+  baseHeight, groundHeight, pathX, pistes, PIPE, PIPE_HALF, PIPE_LIP_D, pipeX, pipeHeight, nearestPiste, pathYaw, kickers, kickerHeight, gates, trees, rocks, rng,
 } from './world';
 
 export const PALETTE = {
@@ -295,6 +295,60 @@ export function makeKickers(terrainMat?: THREE.Material) {
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true; mesh.castShadow = true;
     group.add(mesh);
+  }
+  return group;
+}
+
+/** Halfpipe: eigenes, feines Gitter über dem Gelände (das Gelände-Mesh ist dafür zu grob). */
+export function makePipe(terrainMat: THREE.Material) {
+  const group = new THREE.Group();
+  const P = PIPE, half = PIPE_HALF + 1;
+  const nz = Math.ceil((P.z1 - P.z0) / 1.0), nw = Math.ceil((half * 2) / 0.35);
+  const geo = new THREE.PlaneGeometry(1, 1, nw, nz);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  const col = new Float32Array(pos.count * 3);
+  const c = new THREE.Color(), snowC = new THREE.Color(0xf6f9fd), wallC = new THREE.Color(0xb8c8e2);
+  for (let i = 0; i < pos.count; i++) {
+    const w = pos.getX(i) * half * 2;
+    const z = P.z0 + (pos.getY(i) + 0.5) * (P.z1 - P.z0);
+    const x = pipeX(z) + w;
+    const ph = pipeHeight(x, z);
+    pos.setXYZ(i, x, baseHeight(x, z) + ph + (ph > 0.01 ? 0.03 : -0.1), z);
+    const e = Math.abs(w) - P.B;
+    // Wände kühler, steilster Teil am dunkelsten, blaue Kante an der Lippe
+    const steep = e > 0 && e < PIPE_LIP_D - P.B ? Math.min(1, ph / P.D) : 0;
+    c.copy(snowC).lerp(wallC, steep * 0.9);
+    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const bl = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) bl[i * 2] = 1;
+  geo.setAttribute('blend', new THREE.BufferAttribute(bl, 2));
+  geo.computeVertexNormals();
+  if (geo.attributes.normal.getY(0) < 0) {
+    const idx = geo.index!;
+    for (let i = 0; i < idx.count; i += 3) { const a = idx.getX(i); idx.setX(i, idx.getX(i + 1)); idx.setX(i + 1, a); }
+    geo.computeVertexNormals();
+  }
+  const mesh = new THREE.Mesh(geo, terrainMat);
+  mesh.receiveShadow = true;
+  group.add(mesh);
+  // Schmale blaue Kante (Coping) direkt auf der Lippe, je Seite ein Band 0.22 m
+  const lipMat = new THREE.MeshBasicMaterial({ color: 0x2f6fe4 });
+  for (const sd of [-1, 1]) {
+    const v: number[] = [], ix: number[] = [];
+    let k = 0;
+    for (let z = P.z0; z <= P.z1; z += 1, k++) {
+      for (const o of [-0.11, 0.11]) {
+        const x = pipeX(z) + sd * (PIPE_LIP_D + o);
+        v.push(x, baseHeight(x, z) + pipeHeight(x, z) + 0.06, z);
+      }
+      if (k > 0) { const a = (k - 1) * 2; ix.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3)); g.setIndex(ix);
+    const m = new THREE.Mesh(g, lipMat); m.material.side = THREE.DoubleSide;
+    group.add(m);
   }
   return group;
 }
