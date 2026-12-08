@@ -296,6 +296,7 @@ function addCoins(n: number) {
 function refreshCoins() {
   $('coins').textContent = nf(profile.coins);
   $('coinsMenu').textContent = nf(profile.coins);
+  $('coinsShop').textContent = nf(profile.coins);
 }
 
 // ---------- Zustand ----------
@@ -570,11 +571,14 @@ function buildMenu() {
   $('pausebtn').addEventListener('click', () => setPause(true));
   $('resumeBtn').addEventListener('click', () => setPause(false));
   $('restartBtn').addEventListener('click', () => { setPause(false); startRun(ev); });
-  // Schnellreise-Knöpfe, sortiert von West nach Ost wie auf der Karte (gespiegelt: Osten links)
-  for (const p of [...pistes].sort((a, b) => b.x(600) - a.x(600))) {
+  // Schnellreise-Knöpfe in Pisten-Nummern-Reihenfolge (die Nummer steht im Schild)
+  for (const p of pistes) {
     const btn = document.createElement('button');
     btn.className = 'travel';
-    btn.innerHTML = `<i style="background:${LEVEL_COLOR[p.level]}"></i>${p.name}`;
+    const no = pistes.indexOf(p) + 1;
+    btn.innerHTML = `<span class="sign" style="background:${LEVEL_COLOR[p.level]}${p.level === 'park' ? ';border-radius:8px' : ''}" aria-hidden="true">${no}</span><span></span><small></small>`;
+    btn.querySelector('span:not(.sign)')!.textContent = p.name;
+    btn.querySelector('small')!.textContent = ({ blue: 'Blau', red: 'Rot', black: 'Schwarz', park: 'Park' } as const)[p.level];
     btn.addEventListener('click', () => { setPause(false); travelTo(p); });
     $('pTravelList').append(btn);
   }
@@ -597,18 +601,41 @@ function toggleMute() {
   $('muteBtn').textContent = sound.muted ? 'Ton aus' : 'Ton an';
 }
 
+/** Nächstes Karriere-Ziel: erstes offenes Event ohne Medaille, sonst das erste ohne Gold. */
+function nextEvent(): number {
+  const med = (i: number) => profile.career[CAREER[i].id]?.medal ?? 0;
+  for (let i = 0; i < CAREER.length; i++) if (unlocked(profile, i) && med(i) === 0) return i;
+  for (let i = 0; i < CAREER.length; i++) if (unlocked(profile, i) && med(i) < 3) return i;
+  return -1;
+}
+function buildBib(n: number) {
+  const bib = $('bib');
+  bib.hidden = n < 0;
+  if (n < 0) return;
+  const e = CAREER[n], med: number = Math.min(2, profile.career[e.id]?.medal ?? 0);
+  const t = e.kind === 'race' || e.kind === 'gates';
+  const target = (e.medals as number[])[med] ?? 0;
+  $('bibNo').textContent = String(n + 1);
+  $('bibName').textContent = e.name;
+  const g = $('bibGoal'); g.innerHTML = `<i style="background:${['#b07a43', '#a9b4c0', '#d9a400'][med]}"></i><span></span>`;
+  g.querySelector('span')!.textContent = `${['Bronze', 'Silber', 'Gold'][med]} ${t ? `unter ${fmt(target)}` : `ab ${nf(target)} Pkt`}`;
+  $('bibGo').onclick = () => startRun(e);
+}
 function buildCareer() {
   const list = $('evList'); list.innerHTML = '';
   const signs: Record<string, string> = { race: 'red', tricks: 'blue', gates: 'red', bigair: 'black' };
+  const nx = nextEvent();
+  buildBib(nx);
+  ($('mCareer').querySelector('span:not(.sign)') as HTMLElement).textContent = `${CAREER.length} Events, Medaillen, Preisgeld.`;
   CAREER.forEach((e, i) => {
     const open = unlocked(profile, i);
     const b = document.createElement('button');
-    b.className = 'ev'; b.disabled = !open;
+    b.className = 'ev' + (i === nx ? ' next' : ''); b.disabled = !open;
     const rec0 = profile.career[e.id];
     const med = rec0?.medal ?? 0;
     const t = e.kind === 'race' || e.kind === 'gates';
     const goal = (v: number) => (t ? fmt(v) : `${nf(v)} Pkt`);
-    b.innerHTML = `<span class="sign ${signs[e.kind]}" aria-hidden="true"></span><b></b><span class="d"></span>
+    b.innerHTML = `<span class="sign ${signs[e.kind]}" aria-hidden="true">${i + 1}</span><b></b><span class="d"></span>
       <span class="m"><span class="medals"><i class="${med >= 1 ? 'b' : ''}"></i><i class="${med >= 2 ? 's' : ''}"></i><i class="${med >= 3 ? 'g' : ''}"></i></span><span class="goal"></span></span>`;
     b.querySelector('b')!.textContent = e.name;
     b.querySelector('.d')!.textContent = open ? e.desc : 'Hol Bronze im Event davor.';
@@ -683,17 +710,27 @@ function renderDetail() {
   btn.disabled = eq || (!owned && profile.coins < it.price);
   btn.textContent = eq ? 'Ausgerüstet' : owned ? 'Ausrüsten' : profile.coins >= it.price ? `Kaufen für ${nf(it.price)}` : `Noch ${nf(it.price - profile.coins)} Münzen`;
   const box = $('dStats'); box.innerHTML = '';
-  const row = (label: string, val: string, cls = '') => {
-    const d = document.createElement('div'); d.className = 'stat';
+  // bar: [Wert, Vergleichswert] als Anteil 0..1 der Spannweite aller Ausrüstungen
+  const row = (label: string, val: string, cls = '', bar?: [number, number]) => {
+    const d = document.createElement('div'); d.className = 'stat' + (bar ? '' : ' solo');
     const a = document.createElement('span'); a.textContent = label;
     const b = document.createElement('span'); b.textContent = val; if (cls) b.className = cls;
-    d.append(a, b); box.append(d);
+    d.append(a);
+    if (bar) {
+      const t = document.createElement('span'); t.className = 'bar';
+      const f = document.createElement('i'); f.style.width = `${Math.round(8 + bar[0] * 92)}%`;
+      const u = document.createElement('u'); u.style.left = `${Math.round(8 + bar[1] * 92)}%`;
+      t.append(f, u); d.append(t);
+    }
+    d.append(b); box.append(d);
   };
   if (it.slot === 'gear') {
     const now = tuneWith(profile.equipped.gear), cand = tuneWith(it.id);
+    const all = ITEMS.filter((i) => i.slot === 'gear').map((i) => tuneWith(i.id));
     for (const [label, f] of STAT_ROWS) {
       const d = Math.round((f(cand) / f(now) - 1) * 100);
-      row(label, d === 0 ? 'gleich' : `${d > 0 ? '+' : '−'}${Math.abs(d)} %`, d > 0 ? 'up' : d < 0 ? 'dn' : '');
+      const vs = all.map(f), lo = Math.min(...vs), hi = Math.max(...vs), k = (v: number) => (hi > lo ? (v - lo) / (hi - lo) : 0.5);
+      row(label, d === 0 ? 'gleich' : `${d > 0 ? '+' : '−'}${Math.abs(d)} %`, d > 0 ? 'up' : d < 0 ? 'dn' : '', [k(f(cand)), k(f(now))]);
     }
   } else if (it.slot === 'goggles') {
     const cur = item(profile.equipped.goggles).lens!, l = it.lens!;
