@@ -1,7 +1,7 @@
 // Eigenes, einfaches Fahrmodell (keine echte Ski-Simulation, absichtlich arcadig).
 // Idee: Der Hang zieht, die Kante hält seitlich und lenkt das Tempo in Fahrtrichtung um.
 import * as THREE from 'three';
-import { groundHeight, groundNormal, hitTree, pathX, PISTE_HALF } from './world';
+import { groundHeight, groundNormal, hitTree, nearestPiste, railAt, type Rail } from './world';
 
 export interface Input {
   steer: number;      // -1 links … +1 rechts
@@ -18,7 +18,8 @@ export type SkierEvent =
   | { type: 'takeoff'; speed: number }
   | { type: 'land'; spin: number; flips: number; flipDir: number; grab: number; air: number; quality: number; switchLand: boolean; impact: number; sketchy?: boolean }
   | { type: 'crash'; reason: 'landing' | 'tree' }
-  | { type: 'bump' };
+  | { type: 'bump' }
+  | { type: 'grind'; kind: 'rail' | 'box'; time: number; side: boolean; balance: number; bail: boolean };
 
 export const TUNING = {
   g: 9.81,
@@ -75,6 +76,11 @@ export class Skier {
   tune: Tuning = { ...TUNING };
   /** true = Bewegung wird von aussen gesteuert (Stollen) */
   external = false;
+  // Grind (Rail/Box): Position entlang, Balance -1..1 (bei ±1 fällt man runter)
+  grind: { r: Rail; s: number; v: number; side: boolean; t: number; worst: number } | null = null;
+  balance = 0;
+  private balDrift = 0;
+  private grindCool = 0;
 
   private f = new THREE.Vector3();
   private s = new THREE.Vector3();
@@ -89,6 +95,7 @@ export class Skier {
     this.vel.addScaledVector(this.normal, -this.vel.dot(this.normal)).normalize().multiplyScalar(speed);
     this.onGround = true; this.crashT = 0; this.airYaw = 0; this.airPitch = 0;
     this.airYawVel = 0; this.airPitchVel = 0; this.charge = 0; this.tuck = 0; this.prevJump = false;
+    this.grind = null; this.balance = 0;
   }
 
   get crashed() { return this.crashT > 0; }
@@ -96,7 +103,10 @@ export class Skier {
   step(dt: number, inp: Input) {
     if (this.frozen) { this.speed = 0; return; }
     if (this.external) return;
-    if (this.onGround) this.ground(dt, inp); else this.air(dt, inp);
+    this.grindCool = Math.max(0, this.grindCool - dt);
+    if (this.grind) this.grinding(dt, inp);
+    else if (this.onGround) this.ground(dt, inp); else this.air(dt, inp);
+    if (!this.grind && this.crashT <= 0 && this.grindCool <= 0) this.tryGrind(inp);
     this.speed = this.vel.length();
     this.steerSm += (inp.steer - this.steerSm) * Math.min(1, dt * 8);
     this.landSquash = Math.max(0, this.landSquash - dt * 3);
@@ -155,7 +165,7 @@ export class Skier {
     let decel = T.mu * T.g * Math.max(0.3, n.y) + (tuck ? T.dragTuck : T.drag) * sp * sp;
     if (brake) decel += T.brakeDecel;
     if (crashed) decel += 6;
-    if (Math.abs(this.pos.x - pathX(this.pos.z)) > PISTE_HALF + 2) decel += T.offDrag;
+    if (nearestPiste(this.pos.x, this.pos.z).edge > 2) decel += T.offDrag;
     if (sp > 1e-4) {
       const k = Math.max(0, sp - decel * dt) / sp;
       vf *= k; vs *= k;
@@ -201,6 +211,84 @@ export class Skier {
     }
 
     this.treeCheck();
+  }
+
+  /** Auf eine Rail oder Box aufsetzen? Von oben (Sprung) oder bei der Box flach von hinten. */
+  private tryGrind(inp: Input) {
+    const hit = railAt(this.pos.x, this.pos.z);
+    if (!hit) return;
+    const r = hit.rail;
+    const hsp = Math.hypot(this.vel.x, this.vel.z);
+    if (hsp < 3) return;
+    const along = (this.vel.x * r.dir.x + this.vel.z * r.dir.z) / hsp;
+    if (along < 0.75) return;                       // nur in Richtung der Rail
+    const dy = this.pos.y - hit.y;
+    if (dy < -0.45 || dy > 0.6) return;              // zu tief (daneben) oder zu hoch (drüber)
+    if (r.kind === 'rail' && this.onGround && dy < -0.1) return; // auf Rails muss man springen
+    if (this.vel.y > 2.5) return;                    // noch im Steigflug
+    // Haltung: quer (Boardslide) wenn Ski stark verdreht sind, sonst längs (50-50)
+    const skiYaw = this.heading + this.airYaw;
+    const rel = Math.abs(wrapPi(skiYaw - r.yaw));
+    const side = rel > Math.PI / 4 && rel < Math.PI * 3 / 4;
+    const s = hit.t * r.len;
+    this.grind = { r, s, v: Math.max(4, hsp * along), side, t: 0, worst: 0 };
+    this.heading = side ? r.yaw + (wrapPi(skiYaw - r.yaw) > 0 ? Math.PI / 2 : -Math.PI / 2) : r.yaw;
+    this.airYaw = 0; this.airPitch = 0; this.airYawVel = 0; this.airPitchVel = 0;
+    this.onGround = true;
+    this.balance = (Math.random() - 0.5) * 0.2;
+    this.balDrift = (Math.random() - 0.5) * 0.6;
+    this.landSquash = 0.5;
+    this.charge = 0;
+    this.prevJump = inp.jump;
+  }
+
+  private grinding(dt: number, inp: Input) {
+    const T = this.tune, g = this.grind!, r = g.r;
+    g.t += dt;
+    // Hangabtrieb entlang der Rail, wenig Reibung (Box etwas mehr)
+    const slope = (r.a.y - r.b.y) / r.len;
+    g.v += (T.g * slope - (r.kind === 'box' ? 0.09 : 0.05) * T.g - T.drag * g.v * g.v) * dt;
+    g.v = Math.max(1.5, g.v);
+    g.s += g.v * dt;
+    // Balance: kippt von selbst immer stärker weg, Lenken hält dagegen
+    this.balDrift += (Math.random() - 0.5) * 3.2 * dt;
+    this.balDrift *= Math.exp(-dt * 0.8);
+    this.balance += (this.balance * 1.6 + this.balDrift * 1.4 + (g.side ? 0.15 : 0) * Math.sign(this.balance || 1)) * dt;
+    this.balance -= inp.steer * 2.6 * dt;
+    g.worst = Math.max(g.worst, Math.abs(this.balance));
+    this.tuck += (0.5 - this.tuck) * Math.min(1, dt * 6);
+    this.steerSm = -this.balance;
+    this.pos.lerpVectors(r.a, r.b, Math.min(1, g.s / r.len));
+    this.vel.copy(r.dir).multiplyScalar(g.v);
+    this.normal.set(0, 1, 0);
+    // Absprung von der Rail: halten und loslassen wie am Boden
+    let ollie = false;
+    if (inp.jump) this.charge = Math.min(1, this.charge + dt / 0.45);
+    else { if (this.prevJump && this.charge > 0.05) ollie = true; this.charge = 0; }
+    this.prevJump = inp.jump;
+    if (Math.abs(this.balance) >= 1) {
+      // runtergefallen: seitlich weg, kurzer Sturz
+      const sd = Math.sign(this.balance);
+      this.vel.x += -r.dir.z * sd * 2.5; this.vel.z += r.dir.x * sd * 2.5;
+      this.endGrind(true, inp);
+      this.crash('landing');
+      return;
+    }
+    if (ollie || g.s >= r.len) {
+      this.vel.y += ollie ? T.jumpBase + T.jumpCharge * this.charge * 0.6 + 1 : 1.2;
+      this.endGrind(false, inp);
+    }
+  }
+
+  private endGrind(bail: boolean, inp: Input) {
+    const g = this.grind!;
+    this.grind = null;
+    this.grindCool = 0.35;
+    this.events.push({ type: 'grind', kind: g.r.kind, time: g.t, side: g.side, balance: 1 - g.worst, bail });
+    this.balance = 0;
+    this.pos.y += 0.05;
+    this.takeoff(inp);
+    if (g.side) this.heading = g.r.yaw; // aus dem Boardslide wieder geradeaus in die Luft
   }
 
   private treeCheck() {

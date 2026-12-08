@@ -109,6 +109,8 @@ export function tuningFor(p: Profile): Tuning {
 export type EventKind = 'race' | 'tricks' | 'gates' | 'bigair';
 export interface CareerEvent {
   id: string; name: string; kind: EventKind; desc: string;
+  /** Piste, auf der das Event startet (Standard: Pulverline) */
+  piste?: string;
   /** Grenzen für Bronze, Silber, Gold (Zeit: kleiner ist besser; Punkte: grösser ist besser) */
   medals: [number, number, number];
   reward: [number, number, number];
@@ -120,6 +122,8 @@ export const CAREER: CareerEvent[] = [
   { id: 'c3', name: 'Tor-Jagd', kind: 'gates', desc: 'Jedes verpasste Tor kostet 5 s. Sauber fahren schlägt schnell fahren.', medals: [105, 92, 84], reward: [500, 1100, 2200], gatePenalty: 5 },
   { id: 'c4', name: 'Big Air', kind: 'bigair', desc: 'Nur dein bester einzelner Trick zählt.', medals: [2000, 4500, 8000], reward: [600, 1300, 2600], gatePenalty: 0 },
   { id: 'c5', name: 'Meisterschaft', kind: 'race', desc: 'Die Königsdisziplin. Nur für Leute mit gutem Material.', medals: [86, 79, 73], reward: [1000, 2500, 5000], gatePenalty: 3 },
+  { id: 'c6', name: 'Slopestyle', kind: 'tricks', piste: 'park', desc: 'Im Snowpark: grosse Kicker, Rails und Boxen. Alle Trick-Punkte zählen.', medals: [9000, 18000, 32000], reward: [800, 1800, 3600], gatePenalty: 0 },
+  { id: 'c7', name: 'Monster Air', kind: 'bigair', piste: 'park', desc: 'Die grössten Schanzen am Berg. Nur dein bester Trick zählt.', medals: [4000, 9000, 15000], reward: [1200, 2800, 5500], gatePenalty: 0 },
 ];
 export function medalFor(ev: CareerEvent, value: number): 0 | 1 | 2 | 3 {
   const better = (a: number, b: number) => (ev.kind === 'race' || ev.kind === 'gates' ? a <= b : a >= b);
