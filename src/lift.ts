@@ -174,7 +174,14 @@ export class Lift {
 
   /** Nah genug an der Talstation zum Einsteigen? */
   canBoard(skier: Skier) {
-    return !this.riding && skier.onGround && skier.pos.distanceTo(this.board) < 9;
+    return !this.riding && skier.onGround && Math.hypot(skier.pos.x - this.board.x, skier.pos.z - this.board.z) < 14;
+  }
+  /** Fahrt überspringen: direkt oben aussteigen. */
+  skip(skier: Skier) {
+    if (!this.riding) return;
+    this.s = this.up.len;
+    this.u0 = this.s;
+    this.arrive(skier);
   }
 
   start(skier: Skier) {

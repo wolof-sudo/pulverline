@@ -8,7 +8,7 @@ export class Controls {
   device: Device;
   onDevice: (d: Device) => void = () => {};
   onButton: (b: 'start' | 'respawn' | 'menu') => void = () => {};
-  private touch = { steer: 0, up: false, down: false, jump: false, shift: false, ff: false, fb: false };
+  private touch = { steer: 0, up: false, down: false, jump: false, shift: false, ff: false, fb: false, use: false };
   private padPrev: boolean[] = [];
 
   constructor(private touchRoot: HTMLElement) {
@@ -70,7 +70,7 @@ export class Controls {
       knob.style.transform = ''; knob.parentElement!.classList.remove('act');
     };
     pad.addEventListener('pointerup', end); pad.addEventListener('pointercancel', end);
-    const hold = (sel: string, key: 'jump' | 'shift' | 'ff' | 'fb') => {
+    const hold = (sel: string, key: 'jump' | 'shift' | 'ff' | 'fb' | 'use') => {
       const b = root.querySelector<HTMLElement>(sel)!;
       b.addEventListener('pointerdown', (e) => { e.preventDefault(); this.touch[key] = true; b.classList.add('down'); b.setPointerCapture(e.pointerId); });
       const up = () => { this.touch[key] = false; b.classList.remove('down'); };
@@ -80,6 +80,7 @@ export class Controls {
     hold('#tboost', 'shift');
     hold('#tflipf', 'ff');
     hold('#tflipb', 'fb');
+    hold('#tlift', 'use');
     root.querySelector('#trespawn')!.addEventListener('click', () => this.onButton('respawn'));
     root.querySelector('#tmenu')!.addEventListener('click', () => this.onButton('menu'));
   }
@@ -93,10 +94,11 @@ export class Controls {
     i.jump = k('Space');
     i.shift = k('ShiftLeft') || k('ShiftRight') || k('KeyE');
     i.flip = (k('PageUp') ? 1 : 0) - (k('PageDown') ? 1 : 0);
+    i.use = k('KeyE');
     // Touch
     const t = this.touch;
     if (t.steer) i.steer = t.steer;
-    i.up ||= t.up; i.down ||= t.down; i.jump ||= t.jump; i.shift ||= t.shift;
+    i.up ||= t.up; i.down ||= t.down; i.jump ||= t.jump; i.shift ||= t.shift; i.use ||= t.use;
     if (t.ff !== t.fb) i.flip = t.ff ? 1 : -1;
     // Controller
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
@@ -109,7 +111,7 @@ export class Controls {
       if (st) { i.steer = Math.max(-1, Math.min(1, st)); this.setDevice('gamepad'); }
       if (ay < -0.5 || b(12)) i.up = true;
       if (ay > 0.5 || b(13)) i.down = true;
-      if (b(0)) { i.jump = true; this.setDevice('gamepad'); }   // A / Kreuz
+      if (b(0)) { i.jump = true; i.use = true; this.setDevice('gamepad'); }   // A / Kreuz (auch Lift)
       if (b(7) || b(5) || b(2)) i.shift = true;               // RT / RB / X
       if (b(1)) i.down = true;                                // B = bremsen
       if (b(4) !== b(6)) i.flip = b(4) ? 1 : -1;              // LB = Frontflip, LT = Backflip

@@ -188,10 +188,30 @@ export function terrainMaterial(paint = false, shared?: THREE.Material) {
           float blob = sin(x * 0.045 + sin(z * 0.03) * 2.0) * cos(z * 0.04 + x * 0.01);
           float rock = aastep(0.0, (0.62 + blob * 0.08) - ny);
           vec3 rockCol = mix(mix(${glc(C.rock)}, ${glc(C.rockTop)}, aastep(0.5, ny)), ${glc(C.rock2)}, aastep(0.2, blob));
-          float piste = 1.0 - aastep(0.0, min(abs(x - pathXg(z)), abs(x - path2g(z))) - ${PISTE_HALF.toFixed(1)});
+          float d1 = x - pathXg(z), d2 = x - path2g(z);
+          float dmin = min(abs(d1), abs(d2));
+          float edge = dmin - ${PISTE_HALF.toFixed(1)};
+          float piste = 1.0 - aastep(0.0, edge);
           vec3 pisteCol = mix(${glc(C.piste2)}, ${glc(C.piste)}, aastep(0.0, sin(z * 3.14159265 / 9.0)));
-          vec3 snowCol = mix(${glc(C.shadeSnow)}, ${glc(C.powder)}, aastep(0.86, ny));
-          vec3 col = mix(mix(snowCol, pisteCol, piste), rockCol, rock);
+          // Pistenraupen-Rillen entlang der Falllinie; blenden in der Ferne aus (kein Flimmern)
+          float across = abs(d1) < abs(d2) ? d1 : d2;
+          float fw = fwidth(across);
+          float cord = smoothstep(0.35, 0.0, fw) * (0.5 + 0.5 * sin(across * 6.2831853 / 1.3));
+          pisteCol *= 1.0 - 0.045 * cord;
+          // Tiefschnee neben der Piste etwas bläulicher, damit man die Piste klar sieht
+          vec3 snowCol = mix(vec3(0.80, 0.85, 0.93), vec3(0.90, 0.93, 0.98), aastep(0.86, ny));
+          // grosse, weiche Flecken: Helligkeit variiert, das gibt Tiefe und Tempo-Gefühl
+          float nA = sin(x * 0.083 + sin(z * 0.051) * 2.1) * sin(z * 0.071 + sin(x * 0.043) * 1.7);
+          float nB = sin(x * 0.31 + z * 0.17) * sin(z * 0.27 - x * 0.11);
+          float blotch = 0.5 + 0.5 * nA;
+          snowCol *= 0.95 + 0.07 * blotch + 0.02 * nB * smoothstep(1.0, 0.0, fwidth(x) * 2.0);
+          pisteCol *= 0.97 + 0.04 * blotch;
+          // dunklerer Rand der Piste (Kante zum Tiefschnee)
+          float band = smoothstep(2.2, 0.0, abs(edge + 0.6));
+          vec3 col = mix(snowCol, pisteCol, piste) * (1.0 - 0.08 * band);
+          // steilere Stellen etwas kühler und dunkler: Wellen und Hügel werden sichtbar
+          col *= mix(0.84, 1.0, smoothstep(0.72, 0.98, ny));
+          col = mix(col, rockCol, rock);
           diffuseColor.rgb *= col;
         }`);
     }

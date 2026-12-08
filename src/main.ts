@@ -12,6 +12,7 @@ import {
 } from './profile';
 import { Tunnel } from './tunnel';
 import { Lift, makeSigns } from './lift';
+import { Minimap } from './minimap';
 import { RiderModel } from './rider';
 import { Spray, Snowfall, Trails, SpeedLines, Sound } from './fx';
 import { TrickScorer } from './tricks';
@@ -81,6 +82,10 @@ ghostModel.root.visible = false;
 let post: Post;
 let tunnel: Tunnel;
 let lift: Lift;
+let minimap: Minimap;
+let promptKey = '';
+let prevJumpLift = false;
+let skipT = -1;
 let gateViews: GateView[] = [];
 let hemi: THREE.HemisphereLight, sun: THREE.DirectionalLight;
 let snow: Snowfall, spray: Spray, trails: Trails;
@@ -116,7 +121,7 @@ async function init() {
   gateViews.forEach((g) => scene.add(g.group));
   const arch1 = makeArch(START_Z, 'PULVERLINE', 'START', '#10233f'), arch2 = makeArch(FINISH_Z, 'ZIEL', 'PULVERLINE', '#d52b1e');
   scene.add(arch1, arch2);
-  outlined.push(treesG, rocksM, markers, kickersG, arch1, arch2, lamps.group, ...gateViews.map((g) => g.group));
+  outlined.push(treesG, rocksM, markers, arch1, arch2, lamps.group, ...gateViews.map((g) => g.group));
 
   tunnel = new Tunnel();
   scene.add(tunnel.group);
@@ -124,6 +129,8 @@ async function init() {
   const u = tmat.userData.uniforms;
   u.uHole.value.copy(h1); u.uHole2.value.copy(h2); u.uHole3.value.copy(h3);
   tunnel.onTreasure = onTreasure;
+  minimap = new Minimap($('minimap') as HTMLCanvasElement);
+  window.addEventListener('resize', () => minimap.invalidate());
   lift = new Lift();
   scene.add(lift.group);
   outlined.push(lift.group);
@@ -144,6 +151,8 @@ async function init() {
   toonify(scene);
   addOutlines(far, 1.6);
   for (const o of outlined) addOutlines(o, 1);
+  // Kicker: nur die blaue Kante umranden, sonst zieht der Umriss schwarze Linien über die Piste
+  addOutlines(kickersG, 1, (m) => (m.geometry as THREE.BufferGeometry).type === 'BoxGeometry');
   addOutlines(tunnel.group, 1, (m) => !(m.geometry as THREE.BufferGeometry).type.startsWith('Tube'));
   addOutlines(rider.root, 1.2);
 
@@ -160,6 +169,7 @@ async function init() {
   requestAnimationFrame(frame);
 }
 
+const flightN = new THREE.Vector3(0, 1, 0);
 const _sr = new THREE.Vector3(), _su = new THREE.Vector3(), _sf = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
 function applyQuality() {
   const dpr = window.devicePixelRatio || 1;
@@ -252,7 +262,7 @@ function startRun(e: CareerEvent | null) {
   $('hud').classList.add('on');
   $('touch').classList.add('play');
   if (tunnel.active) tunnel.cancel(skier);
-  lift.cancel(skier);
+  lift.cancel(skier); skipT = -1; $('fade').classList.remove('on');
   tunnel.treasureTaken = false;
   placeAtStart();
   trails.clear(); scorer.reset();
@@ -278,7 +288,7 @@ function startRun(e: CareerEvent | null) {
 function toMenu() {
   state = 'menu';
   if (tunnel.active) tunnel.cancel(skier);
-  lift.cancel(skier);
+  lift.cancel(skier); skipT = -1; $('fade').classList.remove('on');
   $('hud').classList.remove('on');
   $('touch').classList.remove('play');
   $('results').classList.remove('open');
@@ -292,7 +302,7 @@ function toMenu() {
 function respawn() {
   if (state === 'menu') return;
   if (tunnel.active) tunnel.cancel(skier);
-  lift.cancel(skier);
+  lift.cancel(skier); skipT = -1; $('fade').classList.remove('on');
   if (!ev) {
     // freies Fahren: auf der nächsten Piste etwas weiter oben wieder hinstellen
     const z = Math.max(START_Z - 14, skier.pos.z - 12);
@@ -651,6 +661,24 @@ let acc = 0, last = performance.now(), time = 0;
 let frameAvg = 16, slowFor = 0;
 const sideV = new THREE.Vector3(), emitV = new THREE.Vector3(), emitP = new THREE.Vector3();
 
+let frameNo = 0;
+const PROMPTS: Record<string, Record<Device, string>> = {
+  board: { keyboard: '<kbd>E</kbd> In die Sesselbahn', gamepad: '<kbd>A</kbd> In die Sesselbahn', touch: '' },
+  ride: { keyboard: '<kbd>Leertaste</kbd> Überspringen · <kbd>Shift</kbd> schneller', gamepad: '<kbd>A</kbd> Überspringen · <kbd>RT</kbd> schneller', touch: 'Sprung: überspringen · Boost: schneller' },
+};
+function updatePrompt() {
+  const near = state === 'run' && !ev && !tunnel.active && !lift.riding && lift.canBoard(skier);
+  const key = state === 'menu' ? '' : lift.riding ? 'ride' : near ? 'board' : '';
+  const k2 = key + controls.device;
+  if (k2 === promptKey) return;
+  promptKey = k2;
+  const el = $('prompt');
+  const html = key ? PROMPTS[key][controls.device] : '';
+  if (html) el.innerHTML = html;
+  el.classList.toggle('on', !!html);
+  $('tlift').classList.toggle('show', key === 'board' && controls.device === 'touch');
+}
+
 function handleEvents() {
   for (const e of skier.events) {
     if (e.type === 'land') {
@@ -761,6 +789,13 @@ function tick(dt: number, render: boolean) {
   const prevZ = skier.pos.z;
   if (state !== 'menu' && lift.riding) {
     acc = 0;
+    // Leertaste: Fahrt überspringen (kurz abblenden)
+    if (inp.jump && !prevJumpLift && skipT < 0) { $('fade').classList.add('on'); skipT = 0.18; }
+    prevJumpLift = inp.jump;
+    if (skipT >= 0) {
+      skipT -= dt;
+      if (skipT < 0) { lift.skip(skier); $('fade').classList.remove('on'); }
+    }
     lift.update(dt, skier, inp);
   } else if (state !== 'menu') {
     while (acc >= STEP) {
@@ -769,15 +804,17 @@ function tick(dt: number, render: boolean) {
       acc -= STEP;
     }
     lift.update(dt, null, null);
-    if (state === 'run' && !ev && !tunnel.active && lift.canBoard(skier)) {
+    if (state === 'run' && !ev && !tunnel.active && lift.canBoard(skier) && inp.use) {
       lift.start(skier);
+      prevJumpLift = true;
       trails.update(skier.pos, skier.heading, false, 0);
-      note('Sesselbahn: Boost halten fährt schneller');
     }
   } else { acc = 0; lift.update(dt, null, null); }
   if (!tunnel.active) tunnel.update(dt, skier, inp, time); // Wasserfall, Licht ausblenden
   handleEvents();
   runLogic(dt, prevZ);
+  updatePrompt();
+  if (state !== 'menu' && (frameNo++ & 1) === 0) minimap.draw(skier.pos.x, skier.pos.z, skier.heading);
   if (state !== 'menu' && !tunnel.active && (skier.pos.z > Z_MAX - 15 || skier.pos.x < X_MIN + 10 || skier.pos.x > X_MAX - 10)) {
     if (!ev && skier.pos.z > Z_MAX - 15) { placeAtStart(); skier.speed = 0; note('Zurück am Start'); }
     else respawn();
@@ -785,10 +822,18 @@ function tick(dt: number, render: boolean) {
   if (state === 'run') maxV = Math.max(maxV, skier.speed);
 
   // Fahrer
-  alignN.lerp(skier.onGround ? skier.normal : tmpV.set(0, 1, 0), Math.min(1, dt * 10)).normalize();
+  // in der Luft parallel zur Flugbahn bleiben statt aufzurichten: sonst kippt der Fahrer
+  // beim Absprung nach hinten und landet mit den Skispitzen im Schnee
+  if (skier.onGround) alignN.lerp(skier.normal, Math.min(1, dt * 10)).normalize();
+  else {
+    const v = tmpV.copy(skier.vel); const l = v.length();
+    if (l > 1) { v.divideScalar(l); const vy = Math.max(-0.6, Math.min(0.6, v.y)); flightN.set(-v.x * vy, 1 - vy * vy, -v.z * vy).normalize(); }
+    else flightN.set(0, 1, 0);
+    alignN.lerp(flightN, Math.min(1, dt * 4)).normalize();
+  }
   skier.orientation(tmpQ, alignN);
   rider.root.position.copy(skier.pos);
-  rider.root.quaternion.slerp(tmpQ, skier.onGround ? Math.min(1, dt * 18) : 1);
+  rider.root.quaternion.slerp(tmpQ, skier.onGround ? Math.min(1, dt * 12) : 1);
   rider.pose(lift.riding ? 1 : skier.onGround ? Math.max(skier.tuck, skier.charge * 0.8) : skier.tuck * 0.6, !skier.onGround && inp.shift ? 1 : 0, skier.landSquash, skier.crashT, time, skier.steerSm);
   rider.root.visible = state !== 'menu';
   recordGhost(dt);
@@ -860,6 +905,8 @@ init().catch((e) => { console.error(e); showFatal(`Fehler beim Start: ${e?.messa
   get keys() { return controls.keys; },
   get tunnel() { return tunnel; },
   get lift() { return lift; },
+  riderQuat: () => rider.root.quaternion.toArray(),
+  camPos: () => camera.position.toArray(),
   get atmos() { return atmos; },
   get state() { return state; },
   get ready() { return !!tunnel; },

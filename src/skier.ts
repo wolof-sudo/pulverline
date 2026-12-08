@@ -10,8 +10,9 @@ export interface Input {
   jump: boolean;      // gedrückt halten = laden, loslassen = springen
   shift: boolean;     // Boden: Boost · Luft: Grab
   flip: number;       // eigene Flip-Tasten: +1 Frontflip, -1 Backflip (nur in der Luft)
+  use: boolean;       // E: Sesselbahn einsteigen
 }
-export const emptyInput = (): Input => ({ steer: 0, up: false, down: false, jump: false, shift: false, flip: 0 });
+export const emptyInput = (): Input => ({ steer: 0, up: false, down: false, jump: false, shift: false, flip: 0, use: false });
 
 export type SkierEvent =
   | { type: 'takeoff'; speed: number }

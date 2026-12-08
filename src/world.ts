@@ -103,6 +103,27 @@ function smin(a: number, b: number, k: number) {
   return Math.min(a, b) - h * h * k * 0.25;
 }
 
+// ---------- Natürliche Hügel ----------
+// Weiche Wellen auf den Pisten: Mulden und Kuppen, über die man springen kann.
+// (z, Versatz zur Mitte, Höhe, Länge entlang der Piste, Breite, Piste 1/2)
+const HILLS: [number, number, number, number, number, 1 | 2][] = [
+  [300, -8, 2.2, 15, 11, 1], [362, 10, 1.6, 12, 9, 1], [520, -4, 2.5, 16, 12, 1], [705, 2, 3.0, 18, 14, 1],
+  [790, 8, 2.0, 13, 10, 1], [1080, -10, 2.2, 14, 10, 1], [1200, 0, 2.6, 16, 13, 1],
+  [380, 0, 2.4, 15, 12, 2], [560, -5, 2.0, 13, 10, 2], [820, 4, 2.8, 17, 13, 2], [1020, 0, 2.2, 14, 11, 2], [1220, -6, 2.0, 13, 10, 2],
+];
+export const hills = HILLS.map(([z, off, h, rz, rx, p]) => ({ z, x: (p === 1 ? pathX(z) : path2X(z)) + off, h, rz, rx }));
+function hillHeight(x: number, z: number) {
+  let sum = 0;
+  for (const H of hills) {
+    const dz = (z - H.z) / H.rz;
+    if (dz < -1 || dz > 1) continue;
+    const dx = (x - H.x) / H.rx;
+    const d = Math.sqrt(dx * dx + dz * dz);
+    if (d < 1) sum += H.h * (0.5 + 0.5 * Math.cos(Math.PI * d));
+  }
+  return sum;
+}
+
 /** Höhe ohne Kicker (das ist das Gelände-Mesh). */
 export function baseHeight(x: number, z: number) {
   const d1 = x - pathX(z), d2 = x - path2X(z);
@@ -115,7 +136,7 @@ export function baseHeight(x: number, z: number) {
   const n3 = vnoise(x * 0.2 + 11, z * 0.2) * 0.12 * offPiste;
   const rolls = Math.sin(z * 0.041 + Math.sin(x * 0.03)) * 0.5;
   const bumps = (n1 + rolls) * (0.55 + 0.6 * offPiste) + n2 + n3;
-  return baseZ(z) + valley + bumps;
+  return baseZ(z) + valley + bumps + hillHeight(x, z);
 }
 
 // ---------- Kicker ----------
