@@ -255,7 +255,9 @@ body.touch #prompt{bottom:auto;top:calc(26% + var(--safe-t))}
 #pause .card:has(#pTravel[hidden]):has(#pTricks[hidden]){width:min(360px,100%);grid-template-columns:1fr}
 .pmain{display:flex;flex-direction:column}
 #pTitle{font-size:40px;font-weight:800;font-stretch:112%;line-height:1}
-#pTime{font-size:15px;opacity:.7;margin:6px 0 18px}
+#pTime{font-size:15px;opacity:.7;margin:6px 0 12px}
+#pFound{display:flex;flex-direction:column;gap:2px;margin:0 0 18px;padding:8px 12px;border-left:3px solid #ffd34d;background:rgba(255,211,77,.08);font-size:14px}
+#pFound b{font-weight:700}#pFound span{opacity:.7;font-size:13px}
 #pause .col{display:flex;flex-direction:column;gap:10px}
 #pause .col button{width:100%;min-height:48px}
 #bal{position:fixed;left:50%;top:58%;width:160px;margin-left:-80px;height:34px;opacity:0;pointer-events:none;transition:opacity 120ms ease-in;color:#fff;font-size:12px;font-weight:700;text-align:center;text-shadow:0 1px 3px rgba(0,0,0,.5)}
@@ -550,6 +552,7 @@ body.touch #combo{margin:4px auto 0}
     <div class="pmain">
       <div id="pTitle">Pause</div>
       <div id="pTime"></div>
+      <div id="pFound"><b id="pFoundN"></b><span id="pFoundHint"></span></div>
       <div class="col"><button class="cta" id="resumeBtn">Weiterfahren</button><button class="ghostbtn" id="restartBtn">Neu starten</button><button class="ghostbtn" id="quitBtn">Zum Hauptmenü</button><button class="ghostbtn" id="trickBtn" aria-pressed="false">Trick-Liste</button></div>
       <p class="hint"><kbd>Esc</kbd> geht zurück ins Spiel</p>
     </div>

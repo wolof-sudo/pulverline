@@ -85,6 +85,8 @@ export class Skier {
   landSquash = 0;
   speed = 0;
   private prevJump = false;
+  private coyote = 0;           // Sekunden, in denen ein Absprung nach Verlassen der Kante noch zählt
+  private spinLockT = 0;
   events: SkierEvent[] = [];
   tune: Tuning = { ...TUNING };
   /** true = Bewegung wird von aussen gesteuert (Stollen) */
@@ -255,6 +257,7 @@ export class Skier {
       this.pos.y = h;
     } else {
       this.takeoff(inp);
+      if (jumped) { this.coyote = 0; this.charge = 0; }
     }
 
     this.treeCheck();
@@ -344,6 +347,7 @@ export class Skier {
     this.balance = 0;
     this.pos.y += 0.05;
     this.takeoff(inp);
+    this.coyote = 0;
     if (g.side) this.heading = g.r.yaw; // aus dem Boardslide wieder geradeaus in die Luft
   }
 
@@ -381,7 +385,9 @@ export class Skier {
     this.pitchTarget = 0; this.etaT = 0; this.landEta = 1; this.prevFlipIn = inp.flip;
     // Tasten, die beim Absprung schon gedrückt sind, lösen keinen Trick aus (erst neu drücken)
     this.flipLock = inp.up || inp.down;
-    this.spinLock = inp.steer !== 0;
+    this.spinLock = inp.steer !== 0; this.spinLockT = 0;
+    // Kante verpasst? Kurz nach dem Abheben zählt Loslassen noch als Absprung
+    this.coyote = 0.15;
     this.boosting = false;
     this.events.push({ type: 'takeoff', speed: this.vel.length() });
   }
@@ -393,8 +399,23 @@ export class Skier {
     const sp = this.vel.length();
     this.vel.multiplyScalar(Math.max(0, 1 - 0.0025 * sp * dt));
     if (!inp.up && !inp.down) this.flipLock = false;
-    if (inp.steer === 0) this.spinLock = false;
+    // gehaltene Lenkung vom Absprung sperrt Spins nur kurz, dann dreht sie wie neu gedrückt
+    this.spinLockT += dt;
+    if (inp.steer === 0 || this.spinLockT > 0.28) this.spinLock = false;
     const crashed = this.crashT > 0;
+    if (this.coyote > 0) {
+      this.coyote -= dt;
+      if (inp.jump && !crashed) this.charge = Math.min(1, this.charge + dt / 0.45);
+      else {
+        if (this.prevJump && this.charge > 0.05 && !crashed) {
+          this.vel.y = Math.max(this.vel.y, 0) + T.jumpBase + T.jumpCharge * this.charge * 0.9;
+          this.coyote = 0;
+        }
+        this.charge = 0;
+      }
+      this.prevJump = inp.jump;
+      if (this.coyote <= 0) this.charge = 0;
+    }
     if (crashed) this.crashT -= dt;
     this.etaT -= dt;
     const flipIn = crashed ? 0 : inp.flip !== 0 ? inp.flip : this.flipLock ? 0 : (inp.up ? 1 : 0) - (inp.down ? 1 : 0);
@@ -456,6 +477,7 @@ export class Skier {
   }
 
   private land() {
+    this.coyote = 0;
     const T = this.tune;
     const n = groundNormal(this.pos.x, this.pos.z, this.normal);
     this.onGround = true;

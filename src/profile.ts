@@ -73,12 +73,14 @@ export interface Profile {
   egg: boolean;
   career: Record<string, Medal>;
   ghosts: Record<string, { time: number; splits: number[]; s: number[] }>;
+  found: string[];               // Edelweiss-ids
+  radar: Record<string, number>; // Rekord km/h je Piste
 }
 const KEY = 'pulverline.profile.v1';
 const fresh = (): Profile => ({
   coins: 0, owned: ['ski_allround', 'suit_blue', 'gog_clear', 'hat_helmet', 'pack_none'],
   equipped: { gear: 'ski_allround', suit: 'suit_blue', goggles: 'gog_clear', hat: 'hat_helmet', pack: 'pack_none' },
-  egg: false, career: {}, ghosts: {},
+  egg: false, career: {}, ghosts: {}, found: [], radar: {},
 });
 export function loadProfile(): Profile {
   try {

@@ -1,6 +1,9 @@
+import { FLOWERS as _F, RINGS as _R, RADARS as _D } from './discover';
 import * as THREE from 'three';
 import { Skier, emptyInput, type GrabKind } from './skier';
 import { lifts as worldLifts, rails, pistes, nearestPiste, LEVEL_COLOR, type Piste, gates, pathX, path2X, pathYaw, FINISH_Z, START_Z, groundHeight, Z_MAX, X_MIN, X_MAX, PIPE } from './world';
+import { Discover, FLOWER_COINS, FLOWER_ALL, FLOWERS } from './discover';
+const FLOWERS_N = FLOWERS.length;
 import { makeMarkers, makeKickers, makeGates, makeArch, makePipe, type GateView } from './scenery';
 import { Atmosphere, makeLamps, terrainMaterial, Terrain, makeFarMountains, Forest, makeRocks, updateTiles, SUN_DIR } from './stylized';
 import { toonify, addOutlines } from './toon';
@@ -100,6 +103,7 @@ let comboN = 0, comboT = 0;
 const balEl = document.getElementById('bal')!, balDot = document.getElementById('balDot')!;
 const allLifts: Lift[] = [];
 let minimap: Minimap;
+let discover!: Discover;
 let promptKey = '';
 let prevJumpLift = false;
 let skipT = -1;
@@ -179,6 +183,35 @@ async function init() {
   const u = tmat.userData.uniforms;
   u.uHole.value.copy(h1); u.uHole2.value.copy(h2); u.uHole3.value.copy(h3);
   tunnel.onTreasure = onTreasure;
+  discover = new Discover(profile.found, profile.radar, {
+    flower(f, n, all) {
+      addCoins(FLOWER_COINS); runCoins += FLOWER_COINS;
+      toast(`Edelweiss ${n}/${all}  +${FLOWER_COINS}`, f.hint, false, true);
+      sound.tone(880, 0.12, 'triangle', 0.2, 1320); setTimeout(() => sound.tone(1320, 0.18, 'triangle', 0.18), 110);
+      if (n === all) { addCoins(FLOWER_ALL); runCoins += FLOWER_ALL; setTimeout(() => toast(`Alle Edelweiss!  +${nf(FLOWER_ALL)}`, 'Du kennst den Berg', false, true), 1200); }
+      saveProfile(profile);
+    },
+    radar(r, kmh) {
+      const rec = profile.radar[r.id], v = Math.round(kmh);
+      if (!rec || kmh > rec + 0.5) {
+        const c = rec ? Math.min(300, 40 + Math.round((kmh - rec) * 8)) : 40;
+        profile.radar[r.id] = kmh; addCoins(c); runCoins += c;
+        toast(`Radar ${v} km/h  +${c}`, rec ? `Rekord ${r.name}, vorher ${Math.round(rec)}` : `Erster Rekord ${r.name}`, false, true);
+        sound.tone(660, 0.1, 'square', 0.12, 990);
+      } else note(`Radar ${r.name}: ${v} km/h · Rekord ${Math.round(rec)}`);
+    },
+    ring(r, hit, len) {
+      skier.boost = Math.min(1, skier.boost + 0.12);
+      if (skier.speed < 40) skier.vel.multiplyScalar(1.06);
+      sound.tone(500 + hit * 90, 0.12, 'triangle', 0.16, 620 + hit * 90);
+      camKickV += 0.6;
+      if (hit === len) {
+        skier.boost = 1; addCoins(100); runCoins += 100;
+        toast('Ringkette komplett  +100', 'Boost voll', false, true);
+      } else toast(`Ring ${hit}/${len}`, hit === 1 ? 'Alle in Folge = Bonus' : '');
+    },
+  });
+  scene.add(discover.group);
   minimap = new Minimap($('minimap') as HTMLCanvasElement);
   window.addEventListener('resize', () => minimap.invalidate());
   lift = new Lift();
@@ -352,6 +385,7 @@ function startRun(e: CareerEvent | null) {
   $('againBtn').textContent = 'Nochmal fahren';
   trails.clear(); scorer.reset(); grindRecent.length = 0; comboN = 0; comboT = 0; updateCombo();
   raceT = 0; penalty = 0; gateIdx = 0; missed = 0; points = 0; bestTrick = 0; maxV = 0; crashes = 0; runCoins = 0;
+  discover?.reset();
   rec = []; splits = []; recT = 0;
   const showGates = !!e && e.gatePenalty > 0;
   gateViews.forEach((g) => (g.group.visible = showGates));
@@ -396,6 +430,9 @@ function setPause(on: boolean) {
   $('restartBtn').hidden = ev === ONLINE_RACE;
   if (on) {
     $('pTime').textContent = ev ? `${ev.name}: ${fmt(raceT + penalty)}` : 'Freies Fahren';
+    const miss = discover.missing();
+    $('pFoundN').textContent = `Edelweiss ${FLOWERS_N - miss.length} von ${FLOWERS_N}`;
+    $('pFoundHint').textContent = miss.length ? `Tipp: ${miss[(Math.random() * miss.length) | 0].hint}` : 'Alle gefunden. Stark.';
     renderTrickList();
     showTricks(!!ev);
     $('trickBtn').hidden = !!ev;
@@ -1208,6 +1245,7 @@ function tick(dt: number, render: boolean) {
   for (const L of allLifts) if (L !== lift || !L.riding) L.update(dt, null, null);
   if (!tunnel.active) tunnel.update(dt, skier, inp, time); // Wasserfall, Licht ausblenden
   handleEvents();
+  discover.update(dt, time, skier.pos, skier.speed, state === 'run' && !lift.riding && !tunnel.active && skier.crashT <= 0);
   runLogic(dt, prevZ);
   updatePrompt();
   {
@@ -1346,6 +1384,7 @@ init().catch((e) => { console.error(e); showFatal(`Fehler beim Start: ${e?.messa
   get paused() { return paused; },
   debugCam(c: number[] | null) { camOverride = c; },
   get npcs() { return npcs; },
+  get discover() { return discover; }, disc: { F: _F, R: _R, D: _D },
   get online() { return online; },
   finishZ: FINISH_Z, pathX,
   info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geos: renderer.info.memory.geometries }),

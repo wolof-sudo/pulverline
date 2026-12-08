@@ -24,6 +24,20 @@ const land = (ev: SkierEvent[]) => ev.find((e) => e.type === 'land') as Extract<
   const r = l && sc.score(l); ok(!!r && /Truck Driver/.test(r.name), `Truck Driver per Sprung in der Luft: ${r?.name} ${r?.points}`); }
 { const l = land(air((t, i) => { if (t > 0.05 && t < 1.05) i.flip = -1; if (t > 0.05) { const want = 2 * Math.PI * 2; i.steer = t < want / 7.2 + 0.05 ? 1 : 0; } }));
   const r = l && sc.score(l); ok(!!r && /Cork/.test(r.name), `Cork: ${r?.name ?? (l ? `spin ${l.spin} flips ${l.flips}` : 'Sturz')}`); }
+// Coyote: Sprung erst kurz NACH dem Verlassen der Kante losgelassen zählt noch
+{
+  const ride = (rel: number | null) => {
+    const s = new Skier(); const z = 255; s.reset(P.x(z), z, 0, 15);
+    let t = 0, tk = -1, air = 0, maxY = 0;
+    while (t < 8) { const i = emptyInput(); i.jump = tk < 0 || rel === null || t < tk + rel; if (rel === null) i.jump = false;
+      s.step(DT, i); t += DT;
+      for (const e of s.events) { if (e.type === 'takeoff' && tk < 0) tk = t; if (e.type === 'land' && tk >= 0 && air === 0) air = t - tk; }
+      s.events.length = 0; if (tk >= 0) maxY = Math.max(maxY, s.pos.y - groundHeight(s.pos.x, s.pos.z)); if (air) break; }
+    return { air, maxY };
+  };
+  const a = ride(null), b = ride(0.08);
+  ok(b.air > a.air + 0.15, `Coyote-Sprung: ohne ${a.air.toFixed(2)} s, losgelassen +0.08 s ${b.air.toFixed(2)} s`);
+}
 // Press und Butter am Boden
 {
   const s = new Skier(); const z = 200; s.reset(P.x(z), z, 0, 10);
