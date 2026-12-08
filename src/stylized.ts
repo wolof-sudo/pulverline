@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { gradientMap, softGradient } from './toon';
+import { addFogUniforms, fogUniforms } from './aerial';
 import { X_MIN, X_MAX, Z_MIN, Z_MAX, PISTE_HALF, SEP_MAX, baseHeight, pathX, path2X, sep2, trees, rocks, rng } from './world';
 
 export const SUN_DIR = new THREE.Vector3(-0.42, 0.72, 0.55).normalize(); // wird vom Tageslauf laufend gesetzt
@@ -48,7 +49,10 @@ export class Atmosphere {
   private skyMat: THREE.ShaderMaterial;
   private stars: THREE.Points;
   private fog: THREE.FogExp2;
+  private clouds: THREE.Mesh;
+  private cloudMat: THREE.MeshBasicMaterial;
   constructor(private scene: THREE.Scene) {
+    fogUniforms.fogSunDir.value = SUN_DIR;
     const geo = new THREE.SphereGeometry(20000, 32, 16);
     this.skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
@@ -56,10 +60,14 @@ export class Atmosphere {
       vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p.xyww; }`,
       fragmentShader: `uniform vec3 top, hor, sun, sunCol; uniform float disc; varying vec3 vDir;
         void main(){
-          float h = max(vDir.y, 0.0);
-          vec3 c = mix(hor, top, pow(h, 0.5));
-          float s = max(dot(normalize(vDir), normalize(sun)), 0.0);
-          c += sunCol * (step(0.9993, s) * 1.6 * disc + pow(s, 10.0) * 0.25);
+          vec3 d = normalize(vDir);
+          float h = max(d.y, 0.0);
+          float s = max(dot(d, normalize(sun)), 0.0);
+          vec3 c = mix(hor, top, pow(h, 0.45));
+          // heller Dunststreifen knapp über dem Horizont, Richtung Sonne wärmer
+          c = mix(c, mix(hor, sunCol, 0.25 * pow(s, 3.0)) * 1.06, exp(-h * 14.0) * 0.6);
+          float disc0 = smoothstep(0.99935, 0.99955, s);
+          c += sunCol * (disc0 * 1.6 * disc + pow(s, 12.0) * 0.32 + pow(s, 120.0) * 0.6);
           gl_FragColor = vec4(c, 1.0);
           #include <colorspace_fragment>
         }`,
@@ -79,6 +87,12 @@ export class Atmosphere {
     this.stars.frustumCulled = false; this.stars.renderOrder = -9;
     this.stars.onBeforeRender = (_r, _s, cam) => this.stars.position.copy(cam.position);
     scene.add(this.stars);
+    // Wolken: flache Low-Poly-Haufen weit draussen, wandern langsam mit
+    this.cloudMat = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, transparent: true, opacity: 0.96, depthWrite: false });
+    this.clouds = new THREE.Mesh(makeCloudGeometry(), this.cloudMat);
+    this.clouds.frustumCulled = false; this.clouds.renderOrder = -8;
+    this.clouds.onBeforeRender = (_r, _s, cam) => this.clouds.position.set(cam.position.x, cam.position.y * 0.3, cam.position.z);
+    scene.add(this.clouds);
     this.fog = new THREE.FogExp2(new THREE.Color(), 0.00026);
     scene.fog = this.fog;
     scene.background = new THREE.Color();
@@ -120,8 +134,37 @@ export class Atmosphere {
     this.night = THREE.MathUtils.clamp(1 - (this.sun.intensity - 0.6) / 0.6, 0, 1);
     (this.stars.material as THREE.PointsMaterial).opacity = this.night;
     u.disc.value = day ? 1 : 0.6;
+    fogUniforms.fogSunCol.value.copy(this.sun.color).multiplyScalar(day ? Math.min(1, this.sun.intensity / 2) : 0.15);
+    // Wolken: tags weiss mit Himmelsfarbe im Schatten, abends rosa, nachts dunkel
+    this.cloudMat.color.copy(this.sun.color).multiplyScalar(0.55 + 0.25 * Math.min(1, this.sun.intensity / 2)).add(ca.copy(this.hemi.color).multiplyScalar(0.35));
+    this.clouds.rotation.y += dt * 0.004;
     if (this.lamps) this.lamps.color.setRGB(0.55 + this.night * 1.6, 0.5 + this.night * 1.3, 0.35 + this.night * 0.6);
   }
+}
+
+/** Wolken als ein einziges Mesh: je Wolke ein paar abgeflachte Ikosaeder, Unterseite dunkler. */
+function makeCloudGeometry() {
+  const R = rng(311), parts: THREE.BufferGeometry[] = [];
+  const top = new THREE.Color(0xffffff), mid = new THREE.Color(0xe4ecf8), bot = new THREE.Color(0xb8c4da);
+  for (let i = 0; i < 16; i++) {
+    const a = (i / 16) * Math.PI * 2 + R() * 0.3, r = 5200 + R() * 2400, y = 900 + R() * 900;
+    const cx = Math.cos(a) * r, cz = Math.sin(a) * r, w = 380 + R() * 420;
+    const blobs = 4 + Math.floor(R() * 4);
+    for (let b = 0; b < blobs; b++) {
+      const t = (b / (blobs - 1) - 0.5) * 2, rad = w * (0.55 - Math.abs(t) * 0.22) * (0.8 + R() * 0.4);
+      let g: THREE.BufferGeometry = new THREE.IcosahedronGeometry(rad, 1);
+      g.scale(1, 0.62, 0.85);
+      g.rotateY(R() * 3);
+      // entlang der Tangente aufreihen, damit die Wolke vom Zentrum aus breit wirkt
+      g.translate(cx + -Math.sin(a) * t * w * 0.8, y + rad * 0.2 * (1 - Math.abs(t)) + R() * 40, cz + Math.cos(a) * t * w * 0.8);
+      g.deleteAttribute('uv');
+      g = g.toNonIndexed();
+      colorFaces(g, (_x, cy, _z, ny, o) => o.copy(ny > 0.35 ? top : ny > -0.25 ? mid : bot).multiplyScalar(cy < y - rad * 0.2 ? 0.94 : 1));
+      g.deleteAttribute('normal');
+      parts.push(g);
+    }
+  }
+  return mergeGeometries(parts)!;
 }
 
 /** Kleine Laternen an den Pistenrändern, leuchten nachts. */
@@ -168,12 +211,15 @@ export function terrainMaterial(paint = false, shared?: THREE.Material) {
   mat.customProgramCacheKey = () => (paint ? 'terrain-paint' : 'terrain-faces');
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms);
+    addFogUniforms(sh);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWPos; varying vec3 vWN;')
       .replace('#include <fog_vertex>', '#include <fog_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWN = normalize(mat3(modelMatrix) * objectNormal);');
     let frag = sh.fragmentShader
       .replace('#include <common>', `#include <common>
         varying vec3 vWPos; varying vec3 vWN; uniform vec4 uHole, uHole2, uHole3;
+        float gSnow = 0.0;
+        float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
         float aastep(float t, float v) { float w = max(fwidth(v) * 0.8, 1e-4); return smoothstep(t - w, t + w, v); }
         float pathXg(float z) { return 34.0 * sin(z * 0.0062 + 0.4) + 17.0 * sin(z * 0.0151 + 1.3) - 25.0; }
         float sm01(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
@@ -188,6 +234,11 @@ export function terrainMaterial(paint = false, shared?: THREE.Material) {
           float blob = sin(x * 0.045 + sin(z * 0.03) * 2.0) * cos(z * 0.04 + x * 0.01);
           float rock = aastep(0.0, (0.62 + blob * 0.08) - ny);
           vec3 rockCol = mix(mix(${glc(C.rock)}, ${glc(C.rockTop)}, aastep(0.5, ny)), ${glc(C.rock2)}, aastep(0.2, blob));
+          // Gesteinsschichten: schräge Bänder, klar abgesetzt wie im Low-Poly-Look
+          float strata = sin(vWPos.y * 0.42 + x * 0.05 + blob * 2.5);
+          rockCol *= 0.93 + 0.08 * aastep(0.45, strata);
+          // Schnee bleibt auf flacheren Felsbändern liegen (nur ein schmaler Saum)
+          rockCol = mix(rockCol, vec3(0.86, 0.9, 0.97), aastep(0.585, ny + 0.03 * blob) * aastep(0.8, strata) * 0.8);
           float d1 = x - pathXg(z), d2 = x - path2g(z);
           float dmin = min(abs(d1), abs(d2));
           float edge = dmin - ${PISTE_HALF.toFixed(1)};
@@ -212,8 +263,30 @@ export function terrainMaterial(paint = false, shared?: THREE.Material) {
           // steilere Stellen etwas kühler und dunkler: Wellen und Hügel werden sichtbar
           col *= mix(0.84, 1.0, smoothstep(0.72, 0.98, ny));
           col = mix(col, rockCol, rock);
+          gSnow = 1.0 - rock;
           diffuseColor.rgb *= col;
         }`);
+    }
+    if (paint) {
+      frag = frag.replace('#include <opaque_fragment>', `
+        {
+          float lum = dot(outgoingLight, vec3(0.299, 0.587, 0.114));
+          float base = max(dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)), 0.05);
+          float lit = smoothstep(0.55, 0.95, lum / base);
+          // Schnee: Schatten kühl-blau, Sonnenseite leicht warm
+          vec3 graded = mix(outgoingLight * vec3(0.84, 0.92, 1.1), outgoingLight * vec3(1.04, 1.01, 0.96), lit);
+          outgoingLight = mix(outgoingLight, graded, gSnow);
+          // Glitzer: einzelne Kristalle funkeln je nach Blickwinkel, nur nah und nur in der Sonne
+          float dist = distance(cameraPosition, vWPos);
+          vec3 V = normalize(cameraPosition - vWPos);
+          vec2 cell = floor(vWPos.xz * 9.0);
+          float r = h21(cell + floor(V.xz * 14.0) * 7.31);
+          float spark = step(0.992, r) * smoothstep(30.0, 4.0, dist) * lit * gSnow;
+          vec3 H = normalize(V + fogSunDir);
+          spark *= 0.6 + 0.8 * pow(max(dot(normalize(vWN), H), 0.0), 8.0);
+          outgoingLight += mix(fogSunCol, vec3(1.0), 0.6) * spark * 1.4;
+        }
+        #include <opaque_fragment>`);
     }
     sh.fragmentShader = frag;
   };
@@ -351,6 +424,7 @@ export function makeTrees(density = 1) {
     let a = buckets.get(k); if (!a) buckets.set(k, (a = [])); a.push(t);
   });
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+  const tint = new THREE.Color();
   for (const [k, list] of buckets) {
     const vi = +k.split(',')[2];
     const mesh = new THREE.InstancedMesh(geos[vi], mat, list.length);
@@ -359,6 +433,9 @@ export function makeTrees(density = 1) {
       const sc = t.s * 0.95;
       m.compose(p.set(t.x, t.y - 0.3, t.z), q, s.set(sc, sc * (0.9 + R() * 0.35), sc));
       mesh.setMatrixAt(i, m);
+      // jeder Baum etwas anders: Grünton und Helligkeit leicht verschoben
+      tint.setRGB(1, 1, 1).offsetHSL((R() - 0.5) * 0.05, (R() - 0.5) * 0.12, (R() - 0.55) * 0.12);
+      mesh.setColorAt(i, tint);
     });
     mesh.computeBoundingSphere();
     mesh.castShadow = true; mesh.receiveShadow = true;
@@ -380,10 +457,14 @@ export function makeRocks() {
   const mat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap });
   const mesh = new THREE.InstancedMesh(geo, mat, rocks.length);
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), pp = new THREE.Vector3(), e = new THREE.Euler();
+  const tint = new THREE.Color(), warm = new THREE.Color(0xf2e2d4);
   rocks.forEach((r, i) => {
     q.setFromEuler(e.set(r.ry * 0.2, r.ry, r.ry * 0.3));
     m.compose(pp.set(r.x, r.y, r.z), q, s.set(r.s * 1.3, r.s * 0.9, r.s * 1.1));
     mesh.setMatrixAt(i, m);
+    const h = hash(r.x * 0.37, r.z * 0.37);
+    tint.setRGB(1, 1, 1).multiplyScalar(0.86 + h * 0.2).lerp(warm, (hash(r.z, r.x) - 0.5) * 0.5 + 0.2);
+    mesh.setColorAt(i, tint);
   });
   mesh.castShadow = true; mesh.receiveShadow = true;
   return mesh;

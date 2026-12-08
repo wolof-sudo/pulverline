@@ -1,5 +1,6 @@
 // Gezeichneter Look: Toon-Licht in Stufen und dunkle Umrisslinien (Inverted Hull).
 import * as THREE from 'three';
+import { addFogUniforms } from './aerial';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /** Drei Lichtstufen: Schatten, Halbton, Licht. */
@@ -61,6 +62,7 @@ export function outlineMaterial(px = 1) {
   m = new THREE.MeshBasicMaterial({ color: OUTLINE, side: THREE.BackSide });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uThick = { value: px };
+    addFogUniforms(sh);
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nuniform float uThick;')
       .replace('#include <project_vertex>', `#include <project_vertex>
