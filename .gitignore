@@ -3,3 +3,4 @@ dist
 *.png
 dist-single
 public/tex/*.hdr.bak
+__pycache__/
