@@ -5,6 +5,9 @@ on:
     workflows: [Deploy GitHub Pages]
     types: [completed]
   workflow_dispatch:
+permissions:
+  contents: read
+  pages: read
 jobs:
   smoke:
     runs-on: ubuntu-latest
@@ -16,4 +19,12 @@ jobs:
           cache: npm
       - run: npm ci
       - run: sleep 20
-      - run: node scripts/live.mjs "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/"
+      # Pages-URL aus der API holen: seit 2026-12-08 eigene Domain (pulverline.top), sonst github.io.
+      - name: Live-URL bestimmen
+        id: url
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url=$(gh api "repos/${{ github.repository }}/pages" --jq .html_url || true)
+          echo "url=${url:-https://pulverline.top/}" >> "$GITHUB_OUTPUT"
+      - run: node scripts/live.mjs "${{ steps.url.outputs.url }}"
