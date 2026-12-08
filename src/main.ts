@@ -61,6 +61,7 @@ document.body.classList.toggle('touch', isTouch);
 // ---------- Renderer ----------
 const canvas = $<HTMLCanvasElement>('gl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'default' });
+renderer.info.autoReset = false;
 renderer.toneMapping = THREE.NeutralToneMapping;
 renderer.toneMappingExposure = 1.0;
 renderer.shadowMap.enabled = true;
@@ -97,6 +98,8 @@ let atmos: Atmosphere;
 const outlined: THREE.Object3D[] = [];
 let farM: THREE.Mesh;
 let houses: BuildingSet | null = null;
+const treeHulls: THREE.Mesh[] = [];
+let tunnelHoles: THREE.Vector3[] = [];
 let npcs: Npcs;
 
 // ---------- Laden ----------
@@ -139,6 +142,7 @@ async function init() {
   tunnel = new Tunnel();
   scene.add(tunnel.group);
   const [h1, h2, h3] = tunnel.holes();
+  tunnelHoles = [h1, h2, h3].map((h) => new THREE.Vector3(h.x, h.y, h.z));
   const u = tmat.userData.uniforms;
   u.uHole.value.copy(h1); u.uHole2.value.copy(h2); u.uHole3.value.copy(h3);
   tunnel.onTreasure = onTreasure;
@@ -172,6 +176,8 @@ async function init() {
   addOutlines(kickersG, 1, (m) => (m.geometry as THREE.BufferGeometry).type === 'BoxGeometry');
   addOutlines(tunnel.group, 1, (m) => !(m.geometry as THREE.BufferGeometry).type.startsWith('Tube'));
   addOutlines(rider.root, 1.2);
+  // Umrisse ferner Baum-Kacheln abschalten (sieht man auf Distanz kaum, kostet aber viele Dreiecke)
+  treesG.children.forEach((c) => c.children.forEach((h) => { if (h.userData.outline) treeHulls.push(h as THREE.Mesh); }));
 
   post = new Post(renderer, scene, camera);
   bar.style.width = '100%';
@@ -632,6 +638,8 @@ controls.onButton = (b) => {
   else if (b === 'menu') { if (state === 'done') toMenu(); else if (state !== 'menu') setPause(!paused); }
   else if (b === 'start') { if (state === 'done') startRun(ev); else if (state === 'menu') startRun(null); }
 };
+// Tab gewechselt oder App im Hintergrund: automatisch pausieren statt blind weiterfahren
+document.addEventListener('visibilitychange', () => { if (document.hidden && (state === 'run' || state === 'countdown') && !paused) setPause(true); });
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   if (e.code === 'Escape') {
@@ -652,6 +660,7 @@ const camPos = new THREE.Vector3();
 const alignN = new THREE.Vector3(0, 1, 0);
 const tmpV = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
 
+let camKick = 0, camKickV = 0, camRoll = 0; // Landung federt die Kamera, Kurven rollen sie leicht
 let camOverride: number[] | null = null; // Tests: feste Kamera [px,py,pz,tx,ty,tz]
 function updateCamera(dt: number, t: number) {
   if (camOverride) { const c = camOverride; camera.position.set(c[0], c[1], c[2]); camera.lookAt(c[3], c[4], c[5]); return; }
@@ -704,8 +713,14 @@ function updateCamera(dt: number, t: number) {
     camera.position.x += (Math.sin(t * 43) + Math.sin(t * 71)) * 0.012 * shake;
     camera.position.y += (Math.sin(t * 57) + Math.sin(t * 89)) * 0.012 * shake;
   }
+  camKickV += (-camKick * 140 - camKickV * 13) * Math.min(dt, 0.05);
+  camKick += camKickV * Math.min(dt, 0.05);
+  camera.position.y += camKick;
   const look = tmpV.set(skier.pos.x + Math.sin(camYaw) * 5, (skier.onGround ? skier.pos.y : camY * 0.5 + skier.pos.y * 0.5) + (inT ? 0.8 : 1.1), skier.pos.z + Math.cos(camYaw) * 5);
   camera.lookAt(look);
+  const wantRoll = inT || !skier.onGround || skier.crashT > 0 ? 0 : -skier.steerSm * 0.055 * Math.min(1, v / 18);
+  camRoll += (wantRoll - camRoll) * Math.min(1, dt * 4);
+  camera.rotateZ(camRoll);
   const wantFov = 68 + Math.max(0, Math.min(1, (v - 8) / 26)) * 20 + (skier.boosting ? 6 : 0);
   fov += (wantFov - fov) * Math.min(1, dt * 3);
   camera.fov = fov; camera.updateProjectionMatrix();
@@ -771,10 +786,45 @@ function updatePrompt() {
   $('tlift').classList.toggle('show', key === 'board' && controls.device === 'touch');
 }
 
+// Andere Skifahrer: knapp vorbei = Rauschen + etwas Boost, zu nah = Rempler
+const npcNear: { m: unknown; pos: THREE.Vector3; d: number; id: number }[] = [];
+// pro NPC in Reichweite: kleinster Abstand, Seite, schon gerempelt?
+const npcTrack = new Map<number, { min: number; side: number; hit: boolean; seen: number }>();
+function checkNpcs() {
+  if (skier.crashT > 0) { npcTrack.clear(); return; }
+  for (const n of npcs.nearby(skier.pos, 2.6, npcNear as never)) {
+    let t = npcTrack.get(n.id);
+    if (!t) npcTrack.set(n.id, (t = { min: 9, side: 0, hit: false, seen: time }));
+    t.seen = time;
+    const rx = Math.cos(skier.heading), rz = -Math.sin(skier.heading);
+    t.side = Math.sign((n.pos.x - skier.pos.x) * -rx + (n.pos.z - skier.pos.z) * -rz);
+    t.min = Math.min(t.min, n.d);
+    if (n.d < 1.0 && !t.hit && skier.speed > 4) {
+      t.hit = true;
+      npcs.shove(n.id);
+      skier.vel.multiplyScalar(0.8);
+      skier.events.push({ type: 'bump' });
+      camKickV -= 2.5;
+      toast('Rempler!', 'Pass auf die anderen auf', true);
+    }
+  }
+  // wer nicht mehr in Reichweite ist: knapp vorbei?
+  for (const [id, t] of npcTrack) {
+    if (t.seen === time) continue;
+    npcTrack.delete(id);
+    if (!t.hit && t.min < 2.2 && skier.speed > 8) {
+      sound.whoosh(Math.min(1, skier.speed / 25), t.side * 0.7);
+      skier.boost = Math.min(1, skier.boost + 0.05);
+      note('Knapp vorbei');
+    }
+  }
+}
+
 function handleEvents() {
   for (const e of skier.events) {
     if (e.type === 'land') {
       sound.thump(e.impact / 8);
+      camKickV -= Math.min(3.2, e.impact * 0.28);
       if (e.air > 0.35) spray.emit(skier.pos, emitV.set(0, 1.5, 0), 4, 40 + Math.round(e.impact * 6), 0.4);
       const r = scorer.score(e);
       if (r && state === 'run') {
@@ -788,6 +838,7 @@ function handleEvents() {
       } else if (r) toast(r.name, r.tags.join(' · '));
     } else if (e.type === 'crash') {
       if (state === 'run') crashes++;
+      camKickV -= 3;
       spray.emit(skier.pos, emitV.copy(skier.vel).multiplyScalar(0.3).setY(2), 5, 90, 0.5);
       sound.thump(0.9);
       toast(e.reason === 'tree' ? 'Baum!' : 'Sturz', 'gleich geht\'s weiter', true);
@@ -957,6 +1008,13 @@ function tick(dt: number, render: boolean) {
   trails.update(skier.pos, skier.heading, skier.onGround && !skier.crashed && !skier.frozen && !tunnel.active && state !== 'menu', skier.skid);
   updateCamera(dt, time);
   npcs.update(dt, time, camera.position);
+  if (state === 'run' && !lift.riding && !tunnel.active) checkNpcs();
+  // Stollen liegt unter der Erde: nur zeichnen, wenn man drin ist oder nah an einem Eingang (spart ~120 Draw Calls)
+  if ((frameNo & 7) === 0) tunnel.group.visible = tunnel.active || tunnelHoles.some((h) => h.distanceToSquared(camera.position) < 140 * 140);
+  if ((frameNo & 7) === 0) for (const h of treeHulls) {
+    const bs = (h.parent as THREE.InstancedMesh).boundingSphere;
+    h.visible = !!bs && bs.center.distanceTo(camera.position) - bs.radius < 240;
+  }
   snow.points.visible = quality !== 'niedrig' && tunnel.darkness < 0.5;
   snow.update(dt, camera.position, time);
   speedLines.update(dt, state === 'menu' ? 0 : skier.speed * 3.6, skier.boosting);
@@ -997,7 +1055,7 @@ function tick(dt: number, render: boolean) {
     if (splitTimer > 0) { splitTimer -= dt; if (splitTimer <= 0) $('split').classList.remove('show'); }
   }
 
-  if (render) post.render(scene, camera);
+  if (render) { renderer.info.reset(); post.render(scene, camera); }
 }
 
 init().catch((e) => { console.error(e); showFatal(`Fehler beim Start: ${e?.message ?? e}`); });
@@ -1018,6 +1076,7 @@ init().catch((e) => { console.error(e); showFatal(`Fehler beim Start: ${e?.messa
   get paused() { return paused; },
   debugCam(c: number[] | null) { camOverride = c; },
   get npcs() { return npcs; },
+  info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geos: renderer.info.memory.geometries }),
   setPause,
   get ready() { return !!tunnel; },
   startRun: (i: number | null) => startRun(i === null ? null : CAREER[i]),

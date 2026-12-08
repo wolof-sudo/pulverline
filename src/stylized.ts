@@ -342,10 +342,17 @@ export function makeTrees(density = 1) {
   const variants = 3;
   const geos = Array.from({ length: variants }, () => finalize(treeGeometry(R)));
   const use = trees.filter((_, i) => i % Math.max(1, Math.round(1 / density)) === 0);
-  const buckets: typeof trees[] = Array.from({ length: variants }, () => []);
-  use.forEach((t, i) => buckets[i % variants].push(t));
+  // In Kacheln von 320 m aufteilen: so fallen Bäume ausserhalb des Blickfelds und des Schattenbereichs
+  // ganz weg (vorher wurden alle 3600 Bäume in jedem Bild und nochmals für die Schatten gezeichnet).
+  const CH = 320;
+  const buckets = new Map<string, typeof trees>();
+  use.forEach((t, i) => {
+    const k = `${Math.floor(t.x / CH)},${Math.floor(t.z / CH)},${i % variants}`;
+    let a = buckets.get(k); if (!a) buckets.set(k, (a = [])); a.push(t);
+  });
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-  buckets.forEach((list, vi) => {
+  for (const [k, list] of buckets) {
+    const vi = +k.split(',')[2];
     const mesh = new THREE.InstancedMesh(geos[vi], mat, list.length);
     list.forEach((t, i) => {
       q.setFromAxisAngle(up, R() * Math.PI * 2);
@@ -353,9 +360,10 @@ export function makeTrees(density = 1) {
       m.compose(p.set(t.x, t.y - 0.3, t.z), q, s.set(sc, sc * (0.9 + R() * 0.35), sc));
       mesh.setMatrixAt(i, m);
     });
+    mesh.computeBoundingSphere();
     mesh.castShadow = true; mesh.receiveShadow = true;
     group.add(mesh);
-  });
+  }
   return group;
 }
 

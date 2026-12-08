@@ -247,6 +247,17 @@ export class Sound {
     const g = ctx.createGain(); g.gain.setValueAtTime(Math.min(1.2, 0.3 + strength), t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
     s.connect(f).connect(g).connect(this.master); s.start(t); s.stop(t + 0.4);
   }
+  /** Vorbeirauschen (knapp an jemandem vorbei), pan -1 links .. 1 rechts */
+  whoosh(strength: number, pan = 0) {
+    if (!this.ctx) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const s = ctx.createBufferSource(); s.buffer = this.noise;
+    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.Q.value = 1.2;
+    f.frequency.setValueAtTime(500, t); f.frequency.exponentialRampToValueAtTime(2200, t + 0.12); f.frequency.exponentialRampToValueAtTime(400, t + 0.4);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0.001, t); g.gain.exponentialRampToValueAtTime(Math.min(0.9, 0.25 + strength * 0.5), t + 0.1); g.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+    const p = ctx.createStereoPanner(); p.pan.value = Math.max(-1, Math.min(1, pan));
+    s.connect(f).connect(g).connect(p).connect(this.master); s.start(t); s.stop(t + 0.5);
+  }
   tone(freq: number, dur = 0.15, type: OscillatorType = 'sine', vol = 0.25, slideTo?: number) {
     if (!this.ctx) return;
     const ctx = this.ctx, t = ctx.currentTime;

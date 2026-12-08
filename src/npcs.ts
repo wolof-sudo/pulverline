@@ -73,12 +73,27 @@ export class Npcs {
     }
   }
 
+  /** Sichtbare Skifahrer in der Nähe von p (für Rempler und knapp vorbei). */
+  nearby(p: THREE.Vector3, r: number, out: { m: RiderModel; pos: THREE.Vector3; d: number; id: number }[]) {
+    out.length = 0;
+    this.skiers.forEach((s, id) => {
+      if (!s.m.root.visible) return;
+      const q = s.m.root.position;
+      const d = Math.hypot(q.x - p.x, q.z - p.z);
+      if (d < r && Math.abs(q.y - p.y) < 2) out.push({ m: s.m, pos: q, d, id });
+    });
+    return out;
+  }
+  /** Einen NPC kurz abbremsen (nach einem Rempler). */
+  shove(id: number) { const s = this.skiers[id]; if (s) s.v = Math.max(4, s.v * 0.4); }
+
   update(dt: number, time: number, cam: THREE.Vector3) {
     // Skifahrer: schwingen die Piste hinunter, oben wieder neu
     for (const s of this.skiers) {
       const f = s.p2 ? path2X : pathX;
       const z0 = s.p2 ? 30 : START_Z + 8, z1 = s.p2 ? 1500 : FINISH_Z + 20;
       s.phi += s.w * dt;
+      if (s.v < 10) s.v += dt * 2;
       const dz = s.v * dt * 0.95;
       s.z += dz;
       if (s.z > z1) { s.z = z0 + R() * 30; s.v = 10 + R() * 6; }
@@ -88,7 +103,7 @@ export class Npcs {
       const h = Math.atan2(dxdz, 1);
       const dh = h - s.heading; s.heading = h;
       s.steer += (THREE.MathUtils.clamp(-dh / Math.max(dt, 1e-3) * 0.9, -1, 1) - s.steer) * Math.min(1, dt * 6);
-      const near = tmp.set(x, y, s.z).distanceToSquared(cam) < 230 * 230;
+      const near = tmp.set(x, y, s.z).distanceToSquared(cam) < 150 * 150;
       s.m.root.visible = near;
       if (!near) continue;
       s.t += dt;
@@ -106,7 +121,7 @@ export class Npcs {
       const yaw = this.lift.seat(i, this.seatPos);
       if (yaw === null) continue;
       const d = this.seatPos.distanceToSquared(cam);
-      if (d < 200 * 200) this.cand.push({ i, d });
+      if (d < 130 * 130) this.cand.push({ i, d });
     }
     this.cand.sort((a, b) => a.d - b.d);
     this.riders.forEach((m, k) => {
@@ -120,7 +135,7 @@ export class Npcs {
     });
     // Stehende Leute: leicht wippen
     for (const s of this.standers) {
-      const near = s.pos.distanceToSquared(cam) < 160 * 160;
+      const near = s.pos.distanceToSquared(cam) < 110 * 110;
       s.m.root.visible = near;
       if (!near) continue;
       s.m.root.position.copy(s.pos);

@@ -1,6 +1,7 @@
 // Häuser aus Blender (blender/buildings.py): Bergrestaurant und Blockhütten, an den Stellen aus world.ts.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { buildings } from './world';
 
 export interface BuildingSet { group: THREE.Group; windowGlow: THREE.Color[]; src: THREE.Object3D }
@@ -18,6 +19,30 @@ function signTexture(text: string) {
   return t;
 }
 
+const bodyMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
+let glassMat: THREE.MeshStandardMaterial | null = null;
+function bakeObject(src: THREE.Object3D) {
+  src.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(src.matrixWorld).invert();
+  const body: THREE.BufferGeometry[] = [], glass: THREE.BufferGeometry[] = [];
+  src.traverse((o) => {
+    const me = o as THREE.Mesh;
+    if (!me.isMesh) return;
+    const m = me.material as THREE.MeshStandardMaterial;
+    const g = me.geometry.clone().applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, me.matrixWorld));
+    for (const k of Object.keys(g.attributes)) if (k !== 'position' && k !== 'normal') g.deleteAttribute(k);
+    if (m.name === 'window') { glassMat = m; glass.push(g.index ? g.toNonIndexed() : g); return; }
+    const n = g.index ? g.toNonIndexed() : g;
+    const c = new Float32Array(n.attributes.position.count * 3);
+    for (let i = 0; i < c.length; i += 3) { c[i] = m.color.r; c[i + 1] = m.color.g; c[i + 2] = m.color.b; }
+    n.setAttribute('color', new THREE.BufferAttribute(c, 3));
+    body.push(n);
+  });
+  src.clear();
+  src.add(new THREE.Mesh(mergeGeometries(body), bodyMat));
+  if (glass.length && glassMat) src.add(new THREE.Mesh(mergeGeometries(glass), glassMat));
+}
+
 export async function makeBuildings(url: string): Promise<BuildingSet> {
   const gltf = await new GLTFLoader().loadAsync(url);
   const group = new THREE.Group();
@@ -31,6 +56,12 @@ export async function makeBuildings(url: string): Promise<BuildingSet> {
       windowGlow.push(m.emissive);
     }
   });
+  // Jedes Haus aus Blender hat ~15 Materialien = 15 Draw Calls (plus Umriss und Schatten).
+  // Darum: alles ausser Fenstern zu einem Mesh mit Vertex-Farben zusammenfassen.
+  for (const name of ['restaurant', 'hut', 'station']) {
+    const src = gltf.scene.getObjectByName(name);
+    if (src) bakeObject(src);
+  }
   const sign = new THREE.MeshBasicMaterial({ map: signTexture('Bergrestaurant'), toneMapped: false });
   for (const b of buildings) {
     const src = gltf.scene.getObjectByName(b.kind);
