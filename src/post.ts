@@ -23,6 +23,12 @@ const GradeShader = {
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(vec3(l), col, uSat);
       col = (col - 0.5) * uContrast + 0.5;
+      // Grundlook: sanfte S-Kurve, Schatten kühl, Lichter warm, etwas mehr Farbe
+      vec3 sc = clamp(col, 0.0, 1.0);
+      col = mix(col, sc * sc * (3.0 - 2.0 * sc), 0.22);
+      float L = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      col *= mix(vec3(0.93, 0.98, 1.08), vec3(1.0, 1.0, 0.99), smoothstep(0.2, 0.8, L));
+      col = mix(vec3(L), col, 1.1);
       float v = smoothstep(0.85, 0.2, distance(vUv, vec2(0.5)));
       col *= mix(1.0 - uVignette, 1.0, v) * (1.0 - uDark * 0.25);
       gl_FragColor = vec4(max(col, 0.0), c.a);

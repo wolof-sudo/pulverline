@@ -231,6 +231,12 @@ export function makeMarkers() {
 
 export function makeKickers(terrainMat?: THREE.Material) {
   const group = new THREE.Group();
+  const flagPole = new THREE.CylinderGeometry(0.035, 0.035, 2.4, 5).translate(0, 1.2, 0);
+  const flagTri = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0.3, 0), new THREE.Vector3(0, -0.3, 0), new THREE.Vector3(0.75, 0, 0)]);
+  flagTri.computeVertexNormals();
+  const flagPoleMat = new THREE.MeshStandardMaterial({ color: 0x15181f });
+  const flagMatA = new THREE.MeshBasicMaterial({ color: 0xff7a1a, side: THREE.DoubleSide });
+  const flagMatB = new THREE.MeshBasicMaterial({ color: 0x2f6fe4, side: THREE.DoubleSide });
   const mat = terrainMat ?? snowMaterial(true);
   const lipMat = new THREE.MeshStandardMaterial({ color: 0x2f6fe4, roughness: 0.6 });
   for (const k of kickers) {
@@ -249,7 +255,9 @@ export function makeKickers(terrainMat?: THREE.Material) {
       pos.setXYZ(i, x, baseHeight(x, z) + kh + (kh > 0.01 ? 0.02 : -0.08), z);
       // Lippe mit blauer Linie markiert
       const lip = Math.abs(u) < 0.25 && Math.abs(w) < k.W / 2;
-      const c = lip ? new THREE.Color(0x2f6fe4) : new THREE.Color(0xf8fafd);
+      // Rampe leicht kühler und zur Lippe hin dunkler gestreift, damit die Form im hellen Schnee lesbar ist
+      const ramp = kh > 0.05 ? Math.min(1, kh / k.H) : 0;
+      const c = lip ? new THREE.Color(0x2f6fe4) : new THREE.Color(0xf8fafd).lerp(new THREE.Color(0xc9d6ea), ramp * 0.8 + (Math.abs(Math.abs(w) - k.W / 2) < 0.35 && kh > 0.05 ? 0.4 : 0));
       col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
     }
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
@@ -264,6 +272,17 @@ export function makeKickers(terrainMat?: THREE.Material) {
       lip.position.set(lx, baseHeight(lx, lz) + kickerHeight(lx, lz) + 0.02, lz);
       lip.rotation.y = Math.atan2(k.sin, k.cos);
       group.add(lip);
+      // Fähnchen links und rechts der Lippe: Kicker schon von weitem lesbar
+      for (const side of [-1, 1]) {
+        const w = side * (k.W / 2 + 0.9);
+        const fx = k.x + w * k.cos, fz = k.z - w * k.sin;
+        const y0 = baseHeight(fx, fz) + kickerHeight(fx, fz);
+        const pole = new THREE.Mesh(flagPole, flagPoleMat); pole.position.set(fx, y0, fz);
+        const fl = new THREE.Mesh(flagTri, side < 0 ? flagMatA : flagMatB);
+        fl.position.set(fx, y0 + 2.1, fz); fl.rotation.y = Math.atan2(k.sin, k.cos) + Math.PI / 2 * side;
+        fl.userData.noOutline = true;
+        group.add(pole, fl);
+      }
     }
     geo.computeVertexNormals();
     // Dreiecke zeigen nach oben?

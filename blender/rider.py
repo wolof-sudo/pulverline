@@ -12,45 +12,53 @@ SOLE, METAL = mat('sole', (0.12, 0.13, 0.16)), mat('metal', (0.7, 0.72, 0.76))
 def ring(z0, z1, rx, ry, seg=12, dy=0.0):
     return loft([(z0, rx, ry, 0, dy), (z1, rx, ry, 0, dy)], seg=seg, cap_top=False, cap_bottom=False)
 
-# Oberkörper: wattierte Jacke mit Kammern, Brust-Streifen, Saum, Reissverschluss, Taschen, Kragen
-T = [(-0.255, 0.17, 0.12), (-0.235, 0.198, 0.14), (-0.19, 0.192, 0.136), (-0.15, 0.178, 0.128), (-0.1, 0.188, 0.134),
-     (-0.05, 0.18, 0.13), (0.0, 0.195, 0.14), (0.06, 0.207, 0.146), (0.13, 0.208, 0.142), (0.19, 0.19, 0.128),
-     (0.235, 0.14, 0.105), (0.26, 0.095, 0.088)]
+# Freeride-Look: Oversize-Anorak mit Farbblöcken (jacket unten, jacket2 oben), Kängurutasche, Half-Zip,
+# grosse Kapuze, Kordeln; Baggy-Pants mit Cargotaschen und weitem Saum über dem Schuh.
+JACKET2, PANTS2 = mat('jacket2', (0.95, 0.9, 0.8)), mat('pants2', (0.1, 0.1, 0.12))
+LOW = [(-0.335, 0.226, 0.168), (-0.3, 0.234, 0.172), (-0.2, 0.226, 0.165), (-0.08, 0.224, 0.162), (0.06, 0.236, 0.166), (0.13, 0.242, 0.163)]
+UP = [(0.13, 0.242, 0.163), (0.16, 0.24, 0.158), (0.2, 0.228, 0.148), (0.245, 0.172, 0.118), (0.272, 0.112, 0.096)]
 join('torso', [
-    (loft(T, seg=12), JACKET),
-    (ring(0.035, 0.095, 0.212, 0.151), ACCENT),
-    (ring(-0.258, -0.215, 0.203, 0.145), ACCENT),
-    (box(0.018, 0.012, 0.44, at=(0, -0.146, 0.0)), DARK),
-    (box(0.075, 0.014, 0.022, at=(-0.105, -0.135, -0.085)), ACCENT),
-    (box(0.075, 0.014, 0.022, at=(0.105, -0.135, -0.085)), ACCENT),
-    (loft([(0.22, 0.106, 0.1), (0.29, 0.104, 0.098), (0.33, 0.1, 0.094)], seg=12, cap_top=False), JACKET),
-    (sphere(0.1, at=(0, 0.075, 0.25), scale=(1.1, 0.55, 0.7)), JACKET),   # Kapuze hinten
+    (loft(LOW, seg=14, cap_top=False), JACKET),
+    (loft(UP, seg=14, cap_bottom=False), JACKET2),
+    (ring(0.12, 0.142, 0.246, 0.168, seg=14), ACCENT),                         # Trennstreifen
+    (ring(-0.338, -0.3, 0.238, 0.176, seg=14), JACKET2),                     # Saumbund
+    (box(0.2, 0.022, 0.12, at=(0, -0.168, -0.17), bevel=0.01), JACKET2),     # Kängurutasche
+    (box(0.17, 0.024, 0.012, at=(0, -0.172, -0.115)), DARK),                 # Taschenkante
+    (box(0.016, 0.012, 0.2, at=(0, -0.166, 0.16)), DARK),                   # Half-Zip
+    (box(0.05, 0.014, 0.03, at=(0.11, -0.164, 0.06)), JACKET2),              # Brust-Logo
+    (box(0.008, 0.008, 0.11, at=(-0.04, -0.168, 0.2)), ACCENT),              # Kordeln
+    (box(0.008, 0.008, 0.11, at=(0.04, -0.168, 0.2)), ACCENT),
+    (sphere(0.012, at=(-0.04, -0.168, 0.14)), DARK), (sphere(0.012, at=(0.04, -0.168, 0.14)), DARK),
+    (loft([(0.24, 0.13, 0.112), (0.3, 0.128, 0.11), (0.335, 0.12, 0.104)], seg=14, cap_top=False), JACKET2),  # Kragen
+    (sphere(0.13, at=(0, 0.1, 0.27), scale=(1.2, 0.72, 0.62), sub=2), JACKET2),  # Kapuze
+    (sphere(0.1, at=(0, 0.075, 0.32), scale=(1.05, 0.6, 0.45), sub=2), JACKET),
 ])
 
-# Hüfte (Achse = links-rechts)
-join('hips', [(loft([(-0.15, 0.05, 0.055), (-0.125, 0.1, 0.112), (0, 0.108, 0.12), (0.125, 0.1, 0.112), (0.15, 0.05, 0.055)], seg=10), PANTS)])
+# Hüfte (Achse = links-rechts), weit
+join('hips', [(loft([(-0.17, 0.06, 0.06), (-0.14, 0.12, 0.13), (0, 0.126, 0.136), (0.14, 0.12, 0.13), (0.17, 0.06, 0.06)], seg=10), PANTS)])
 
-# Oberschenkel: Hüfte (−Z) bis Knie (+Z); vorne = +Y
+# Oberschenkel: Hüfte (−Z) bis Knie (+Z); vorne = +Y. Baggy mit Cargotaschen links und rechts.
 join('thigh', [
-    (loft([(-0.29, 0.06, 0.06), (-0.25, 0.088, 0.092), (-0.05, 0.086, 0.088), (0.15, 0.074, 0.076), (0.24, 0.068, 0.07), (0.28, 0.055, 0.055)], seg=9), PANTS),
-    (sphere(0.05, at=(0, 0.058, 0.21), scale=(1.0, 0.55, 1.1)), DARK),  # Kniebesatz
-    (box(0.012, 0.02, 0.3, at=(0.085, 0, -0.06)), ACCENT),              # Seitennaht
+    (loft([(-0.29, 0.07, 0.07), (-0.25, 0.108, 0.11), (-0.05, 0.108, 0.11), (0.15, 0.098, 0.1), (0.25, 0.092, 0.094), (0.29, 0.07, 0.07)], seg=10), PANTS),
+    (box(0.03, 0.1, 0.12, at=(0.1, 0.0, 0.02), bevel=0.01), PANTS2),
+    (box(0.03, 0.1, 0.12, at=(-0.1, 0.0, 0.02), bevel=0.01), PANTS2),
+    (sphere(0.06, at=(0, 0.075, 0.23), scale=(1.1, 0.5, 1.1)), PANTS2),     # Kniebesatz
 ])
-# Unterschenkel: Knie (−Z) bis Knöchel (+Z), Hosenbein weit über dem Schuh
+# Unterschenkel: Knie (−Z) bis Knöchel (+Z), weit ausgestellt über dem Schuh
 join('shin', [
-    (loft([(-0.26, 0.056, 0.056), (-0.22, 0.068, 0.07), (0.0, 0.064, 0.066), (0.1, 0.072, 0.074), (0.19, 0.088, 0.092), (0.245, 0.09, 0.094), (0.25, 0.05, 0.05)], seg=9), PANTS),
-    (ring(0.2, 0.24, 0.092, 0.096, seg=9), DARK),
+    (loft([(-0.26, 0.07, 0.07), (-0.2, 0.092, 0.094), (0.0, 0.09, 0.092), (0.12, 0.102, 0.104), (0.2, 0.118, 0.12), (0.245, 0.124, 0.126), (0.255, 0.06, 0.06)], seg=10), PANTS),
+    (ring(0.212, 0.248, 0.127, 0.129, seg=10), PANTS2),
 ])
-# Oberarm: Schulter (−Z) bis Ellbogen (+Z), gepolstert
-join('upper', [(loft([(-0.2, 0.05, 0.05), (-0.16, 0.074, 0.074), (-0.06, 0.07, 0.07), (0.02, 0.074, 0.074), (0.12, 0.066, 0.066), (0.19, 0.05, 0.05)], seg=9), JACKET)])
-# Unterarm mit Bündchen
+# Oberarm: Schulter (−Z) bis Ellbogen (+Z), weite Ärmel im oberen Farbblock
+join('upper', [(loft([(-0.2, 0.07, 0.07), (-0.15, 0.092, 0.092), (0.0, 0.088, 0.088), (0.12, 0.082, 0.082), (0.2, 0.066, 0.066)], seg=10), JACKET2)])
+# Unterarm im unteren Farbblock, mit Bündchen
 join('fore', [
-    (loft([(-0.17, 0.05, 0.05), (-0.13, 0.064, 0.064), (0.04, 0.06, 0.06), (0.11, 0.064, 0.064), (0.12, 0.05, 0.05)], seg=9), JACKET),
-    (loft([(0.1, 0.067, 0.067), (0.17, 0.064, 0.064)], seg=9), ACCENT),
+    (loft([(-0.17, 0.066, 0.066), (-0.12, 0.08, 0.08), (0.05, 0.076, 0.076), (0.1, 0.08, 0.08), (0.12, 0.064, 0.064)], seg=10), JACKET),
+    (loft([(0.1, 0.082, 0.082), (0.17, 0.07, 0.07)], seg=10), ACCENT),
 ])
 # Handschuh (Fäustling mit Daumen)
 join('glove', [
-    (sphere(0.058, scale=(0.95, 1.15, 1.25), sub=2), DARK),
+    (sphere(0.066, scale=(0.95, 1.15, 1.25), sub=2), DARK),
     (sphere(0.026, at=(0.05, -0.03, 0.0), scale=(1, 1, 1.4), sub=1), DARK),
     (ring(0.045, 0.085, 0.06, 0.064, seg=10), ACCENT),
 ])
@@ -125,6 +133,14 @@ face = [(sphere(0.104, at=(0, -0.008, -0.03), scale=(0.95, 1.05, 1.12), sub=3), 
         (loft([(-0.17, 0.078, 0.078, 0, 0.0), (-0.13, 0.096, 0.1, 0, -0.018), (-0.1, 0.104, 0.112, 0, -0.024), (-0.078, 0.1, 0.108, 0, -0.024)], seg=14, cap_top=False, cap_bottom=False), DARK),
         (loft([(-0.088, 0.103, 0.111, 0, -0.024), (-0.076, 0.1, 0.108, 0, -0.024)], seg=14, cap_top=False, cap_bottom=False), ACCENT)]
 join('face', face, smooth=True)
+
+# Slouch-Beanie: Strick mit Rippenbund (Akzent), hinten leicht hängend. Kopf-Koordinaten wie Helm.
+bean = [(loft([(-0.035, 0.142, 0.152, 0, 0.006), (0.04, 0.146, 0.158, 0, 0.012), (0.1, 0.136, 0.15, 0, 0.03), (0.15, 0.108, 0.122, 0, 0.05), (0.185, 0.07, 0.08, 0, 0.07), (0.2, 0.03, 0.035, 0, 0.08)], seg=16, cap_bottom=False), HELMET)]
+for k in range(3):
+    z = -0.045 + k * 0.022
+    bean.append((ring(z, z + 0.018, 0.148, 0.158, seg=16, dy=0.006), ACCENT))
+bean.append((box(0.05, 0.012, 0.03, at=(0, -0.158, 0.0)), DARK))   # Label vorne
+join('beanie', bean, smooth=True)
 
 export(sys.argv[-1])
 print('exportiert', sys.argv[-1])

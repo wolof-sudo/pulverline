@@ -7,7 +7,7 @@ export interface Item {
   stats?: Partial<Record<keyof Tuning, number>>;   // Faktoren (×) auf die Fahrwerte
   board?: boolean;
   ski?: { color: number; len?: number };
-  colors?: { jacket: number; pants: number; helmet: number; skis: number; accent?: number };
+  colors?: { jacket: number; pants: number; helmet: number; skis: number; accent?: number; jacket2?: number; pants2?: number };
   hat?: 'helmet' | 'beanie' | 'viking' | 'crown' | 'cat';
   pack?: 'none' | 'pack' | 'airbag' | 'jet';
   lens?: { tint: [number, number, number]; contrast: number; sat: number; fog: number; color: number; reveal?: boolean };
@@ -30,16 +30,20 @@ export const ITEMS: Item[] = [
   { id: 'board_park', slot: 'gear', ski: { color: 0xff2fa0 }, name: 'Park-Board', price: 8000, desc: 'Weich und verspielt: die schnellsten Spins im Spiel und sehr gnädige Landungen. Langsam auf der Geraden.',
     board: true, stats: { spinRate: 1.55, flipRate: 1.3, landTol: 1.4, gripCarve: 0.85, drag: 1.08 } },
 
-  { id: 'suit_blue', slot: 'suit', name: 'Team Blau', price: 0, desc: 'Der Standard.', colors: { jacket: 0x2546c9, pants: 0x1b2233, helmet: 0xf4f4f4, skis: 0xff6a2b, accent: 0xff7a1a } },
-  { id: 'suit_retro', slot: 'suit', name: 'Retro Rot-Weiss', price: 800, desc: 'Wie in den Achtzigern.', colors: { jacket: 0xd7263d, pants: 0xf2f2f2, helmet: 0xd7263d, skis: 0xf2f2f2, accent: 0xf2f2f2 } },
-  { id: 'suit_neon', slot: 'suit', name: 'Neon', price: 1200, desc: 'Sieht man auch im Nebel.', colors: { jacket: 0xd4ff2a, pants: 0x14161c, helmet: 0x14161c, skis: 0xd4ff2a, accent: 0xff2fa0 } },
-  { id: 'suit_gold', slot: 'suit', name: 'Schwarz-Gold', price: 2500, desc: 'Für Leute mit Bestzeiten.', colors: { jacket: 0x111318, pants: 0x111318, helmet: 0xc9a227, skis: 0xc9a227, accent: 0xc9a227 } },
-  { id: 'suit_white', slot: 'suit', name: 'Schneetarnung', price: 1800, desc: 'Fast unsichtbar am Hang.', colors: { jacket: 0xe8edf3, pants: 0xb9c3cf, helmet: 0xe8edf3, skis: 0x8fa1b5, accent: 0x8fa1b5 } },
-  { id: 'suit_alpen', slot: 'suit', name: 'Alpenglühen', price: 1600, desc: 'Rosa und Orange wie der Berg am Abend.', colors: { jacket: 0xff7a59, pants: 0x3a2a4a, helmet: 0xffd1dc, skis: 0xff4f8b, accent: 0xffd23f } },
-  { id: 'suit_forest', slot: 'suit', name: 'Waldläufer', price: 1400, desc: 'Passt zur Waldabfahrt.', colors: { jacket: 0x2f6b3f, pants: 0x4a3b2a, helmet: 0xd8c9a3, skis: 0x8a5a36, accent: 0xe7b13b } },
-  { id: 'suit_polar', slot: 'suit', name: 'Polarlicht', price: 2200, desc: 'Türkis und Violett, leuchtet nachts schön.', colors: { jacket: 0x1fc8c0, pants: 0x2b1f5c, helmet: 0x8f5cff, skis: 0x1fc8c0, accent: 0x8f5cff } },
-  { id: 'suit_lava', slot: 'suit', name: 'Lava', price: 3000, desc: 'Schwarz mit glühenden Kanten.', colors: { jacket: 0x1d1a1f, pants: 0x1d1a1f, helmet: 0x1d1a1f, skis: 0xff4a1a, accent: 0xff6a1a } },
-  { id: 'suit_swiss', slot: 'suit', name: 'Swiss Team', price: 4000, desc: 'Rot mit weissem Kreuz-Akzent. Für Heimrennen.', colors: { jacket: 0xd52b1e, pants: 0x1b1b1f, helmet: 0xd52b1e, skis: 0xffffff, accent: 0xffffff } },
+  { id: 'suit_blue', slot: 'suit', name: 'Team Blau', price: 0, desc: 'Der Standard.', colors: { jacket: 0x2546c9, pants: 0x1b2233, helmet: 0xf4f4f4, skis: 0xff6a2b, accent: 0xff7a1a, jacket2: 0xf2ede3 } },
+  { id: 'suit_retro', slot: 'suit', name: 'Retro Rot-Weiss', price: 800, desc: 'Wie in den Achtzigern.', colors: { jacket: 0xd7263d, pants: 0xf2f2f2, helmet: 0xd7263d, skis: 0xf2f2f2, accent: 0xf2f2f2, jacket2: 0xf2f2f2 } },
+  { id: 'suit_neon', slot: 'suit', name: 'Neon', price: 1200, desc: 'Sieht man auch im Nebel.', colors: { jacket: 0xd4ff2a, pants: 0x14161c, helmet: 0x14161c, skis: 0xd4ff2a, accent: 0xff2fa0, jacket2: 0x14161c } },
+  { id: 'suit_gold', slot: 'suit', name: 'Schwarz-Gold', price: 2500, desc: 'Für Leute mit Bestzeiten.', colors: { jacket: 0x111318, pants: 0x111318, helmet: 0xc9a227, skis: 0xc9a227, accent: 0xc9a227, jacket2: 0x2a2c33, pants2: 0xc9a227 } },
+  { id: 'suit_white', slot: 'suit', name: 'Schneetarnung', price: 1800, desc: 'Fast unsichtbar am Hang.', colors: { jacket: 0xe8edf3, pants: 0xb9c3cf, helmet: 0xe8edf3, skis: 0x8fa1b5, accent: 0x8fa1b5, jacket2: 0xb9c3cf } },
+  { id: 'suit_alpen', slot: 'suit', name: 'Alpenglühen', price: 1600, desc: 'Rosa und Orange wie der Berg am Abend.', colors: { jacket: 0xff7a59, pants: 0x3a2a4a, helmet: 0xffd1dc, skis: 0xff4f8b, accent: 0xffd23f, jacket2: 0xffd1dc } },
+  { id: 'suit_forest', slot: 'suit', name: 'Waldläufer', price: 1400, desc: 'Passt zur Waldabfahrt.', colors: { jacket: 0x2f6b3f, pants: 0x4a3b2a, helmet: 0xd8c9a3, skis: 0x8a5a36, accent: 0xe7b13b, jacket2: 0xd8c9a3 } },
+  { id: 'suit_polar', slot: 'suit', name: 'Polarlicht', price: 2200, desc: 'Türkis und Violett, leuchtet nachts schön.', colors: { jacket: 0x1fc8c0, pants: 0x2b1f5c, helmet: 0x8f5cff, skis: 0x1fc8c0, accent: 0x8f5cff, jacket2: 0x8f5cff } },
+  { id: 'suit_lava', slot: 'suit', name: 'Lava', price: 3000, desc: 'Schwarz mit glühenden Kanten.', colors: { jacket: 0x1d1a1f, pants: 0x1d1a1f, helmet: 0x1d1a1f, skis: 0xff4a1a, accent: 0xff6a1a, jacket2: 0x2c2830, pants2: 0xff4a1a } },
+  { id: 'suit_swiss', slot: 'suit', name: 'Swiss Team', price: 4000, desc: 'Rot mit weissem Kreuz-Akzent. Für Heimrennen.', colors: { jacket: 0xd52b1e, pants: 0x1b1b1f, helmet: 0xd52b1e, skis: 0xffffff, accent: 0xffffff, jacket2: 0xffffff } },
+  { id: 'suit_sand', slot: 'suit', name: 'Sand und Oliv', price: 1500, desc: 'Oversize-Anorak in Erdtönen, Baggy-Pants in Oliv.', colors: { jacket: 0x5a6b3a, jacket2: 0xd9c7a0, pants: 0x2d3324, pants2: 0xd9c7a0, helmet: 0xd9c7a0, skis: 0x5a6b3a, accent: 0xff7a1a } },
+  { id: 'suit_candy', slot: 'suit', name: 'Bonbon', price: 1800, desc: 'Rosa und Flieder, dazu weisse Baggy-Pants.', colors: { jacket: 0xff8fb8, jacket2: 0xb9a3ff, pants: 0xeceaf2, pants2: 0xb9a3ff, helmet: 0xb9a3ff, skis: 0xff8fb8, accent: 0x2a2a3a } },
+  { id: 'suit_mint', slot: 'suit', name: 'Mint Street', price: 2000, desc: 'Mint und Schwarz mit gelben Details. Park-Uniform.', colors: { jacket: 0x2bd1a5, jacket2: 0x15171c, pants: 0x6b6f78, pants2: 0x15171c, helmet: 0x15171c, skis: 0x2bd1a5, accent: 0xffe14a } },
+  { id: 'suit_navy', slot: 'suit', name: 'Senf und Navy', price: 2200, desc: 'Navy-Anorak mit Senf-Block und beigen Hosen.', colors: { jacket: 0x1e2a4a, jacket2: 0xe8b22e, pants: 0xd9d2c3, pants2: 0x1e2a4a, helmet: 0xe8b22e, skis: 0x1e2a4a, accent: 0xe8b22e } },
 
   { id: 'gog_clear', slot: 'goggles', name: 'Klar', price: 0, desc: 'Keine Tönung.', lens: { tint: [1, 1, 1], contrast: 1, sat: 1, fog: 1, color: 0x9aa3ad } },
   { id: 'gog_orange', slot: 'goggles', name: 'Orange Kontrast', price: 1500, desc: 'Warmes Licht, mehr Kontrast: Buckel und Kanten sieht man besser.', lens: { tint: [1.08, 0.98, 0.84], contrast: 1.12, sat: 1.08, fog: 0.9, color: 0xff8a2a } },
@@ -49,7 +53,7 @@ export const ITEMS: Item[] = [
   { id: 'gog_rose', slot: 'goggles', name: 'Rosé Flachlicht', price: 2000, desc: 'Für graue Tage: hebt Wellen im Schnee hervor.', lens: { tint: [1.06, 0.97, 1.0], contrast: 1.15, sat: 1.05, fog: 0.85, color: 0xf06aa0 } },
 
   { id: 'hat_helmet', slot: 'hat', name: 'Helm', price: 0, desc: 'Sicher ist sicher.', hat: 'helmet' },
-  { id: 'hat_beanie', slot: 'hat', name: 'Bommelmütze', price: 600, desc: 'Gemütlich, mit Bommel in der Akzentfarbe.', hat: 'beanie' },
+  { id: 'hat_beanie', slot: 'hat', name: 'Slouch-Beanie', price: 600, desc: 'Locker sitzende Strickmütze mit Rippenbund in der Akzentfarbe.', hat: 'beanie' },
   { id: 'hat_cat', slot: 'hat', name: 'Katzenohren', price: 1500, desc: 'Helm mit Ohren. Miau.', hat: 'cat' },
   { id: 'hat_viking', slot: 'hat', name: 'Wikinger', price: 3000, desc: 'Hörner und Goldband.', hat: 'viking' },
   { id: 'hat_crown', slot: 'hat', name: 'Krone', price: 12000, desc: 'Für Leute, die alle Goldmedaillen haben. Oder sehr viel Münzen.', hat: 'crown' },

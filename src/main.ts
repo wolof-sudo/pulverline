@@ -715,7 +715,7 @@ const STAT_ROWS: [string, (t: ReturnType<typeof tuningFor>) => number][] = [
 ];
 function tuneWith(id: string) { return tuningFor({ ...profile, equipped: { ...profile.equipped, gear: id } }); }
 function swatch(it: Item) {
-  if (it.colors) return [it.colors.jacket, it.colors.pants, it.colors.helmet, it.colors.skis];
+  if (it.colors) return [it.colors.jacket2 ?? it.colors.jacket, it.colors.jacket, it.colors.pants, it.colors.helmet];
   if (it.lens) return [it.lens.color, it.lens.color, 0x161a22];
   const map: Record<string, number[]> = {
     ski_allround: [0xff6a2b, 0xf4f4f4], ski_race: [0xd52b1e, 0x10233f], ski_twin: [0x1f5fbf, 0xd4ff2a],

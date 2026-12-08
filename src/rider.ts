@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import type { GrabKind } from './skier';
 import { gradientMap } from './toon';
+import { addFogUniforms } from './aerial';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 // Teile aus Blender (public/models/rider.glb). Fehlen sie, baut die Figur einfache Kapseln.
@@ -16,7 +17,11 @@ export async function loadRiderParts(url: string) {
   } catch (e) { console.warn('Fahrer-Modell nicht geladen, nutze Kapseln', e); }
 }
 
-export interface RiderColors { jacket: number; pants: number; helmet: number; skis: number; accent?: number; }
+export interface RiderColors { jacket: number; pants: number; helmet: number; skis: number; accent?: number; jacket2?: number; pants2?: number; }
+/** Zweite Jackenfarbe (oberer Block) und Hosenbesatz, falls der Anzug keine eigenen hat. */
+const mixHex = (a: number, b: number, t: number) => new THREE.Color(a).lerp(new THREE.Color(b), t).getHex();
+export const jacket2Of = (c: RiderColors) => c.jacket2 ?? mixHex(c.jacket, 0xf4efe6, 0.72);
+export const pants2Of = (c: RiderColors) => c.pants2 ?? mixHex(c.pants, 0x000000, 0.35);
 export const DEFAULT_COLORS: RiderColors = { jacket: 0x2546c9, pants: 0x1b2233, helmet: 0xf4f4f4, skis: 0xff6a2b, accent: 0xff7a1a };
 export type HatKind = 'helmet' | 'beanie' | 'viking' | 'crown' | 'cat';
 export type PackKind = 'none' | 'pack' | 'airbag' | 'jet';
@@ -59,7 +64,7 @@ export class RiderModel {
   root = new THREE.Group();
   private fig = new THREE.Group();   // ganze Figur, für Sturz-Purzeln
   private mats: THREE.MeshToonMaterial[] = [];
-  private paint: Record<'jacket' | 'pants' | 'helmet' | 'ski' | 'goggle' | 'accent', THREE.MeshToonMaterial>;
+  private paint: Record<'jacket' | 'pants' | 'helmet' | 'ski' | 'goggle' | 'accent' | 'jacket2' | 'pants2', THREE.MeshToonMaterial>;
   private hats: Record<HatKind, THREE.Object3D> = {} as Record<HatKind, THREE.Object3D>;
   private packs: Record<PackKind, THREE.Object3D> = {} as Record<PackKind, THREE.Object3D>;
   private flames: THREE.Mesh[] = [];
@@ -73,6 +78,13 @@ export class RiderModel {
     const mat = (color: number, rough = 0.75, metal = 0) => {
       void rough; void metal;
       const m = new THREE.MeshToonMaterial({ color, gradientMap });
+      // Randlicht: Silhouette hebt sich vom hellen Schnee ab
+      m.onBeforeCompile = (sh) => {
+        addFogUniforms(sh);
+        sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `
+          outgoingLight += vec3(0.78, 0.88, 1.0) * pow(1.0 - saturate(dot(normal, geometryViewDir)), 3.0) * 0.32;
+          #include <opaque_fragment>`);
+      };
       if (ghost) { m.transparent = true; m.opacity = 0.3; m.depthWrite = false; }
       this.mats.push(m);
       return m;
@@ -82,7 +94,8 @@ export class RiderModel {
     const accent = mat(c.accent ?? 0xff7a1a);
     const dark = mat(0x15181f, 0.6), skin = mat(0xd9a37f, 0.7), metal = mat(0xc9ced8, 0.3, 0.8);
     const gold = mat(0xe0b52a), white = mat(0xf4f6fa), red = mat(0xd52b1e), pink = mat(0xf29ab0);
-    this.paint = { jacket, pants, helmet, ski, goggle, accent };
+    const jacket2 = mat(jacket2Of(c)), pants2 = mat(pants2Of(c));
+    this.paint = { jacket, pants, helmet, ski, goggle, accent, jacket2, pants2 };
     this.root.add(this.fig);
 
     // Ski mit aufgebogener Schaufel
@@ -111,7 +124,7 @@ export class RiderModel {
     this.fig.add(this.board);
 
     // Blender-Teil klonen und dessen Materialien (nach Name) auf unsere Farben umlegen
-    const byName: Record<string, THREE.Material> = { jacket, pants, accent, dark, sole: mat(0x2a2f3a), metal, helmet, goggle, skin };
+    const byName: Record<string, THREE.Material> = { jacket, pants, jacket2, pants2, accent, dark, sole: mat(0x2a2f3a), metal, helmet, goggle, skin };
     const fromParts = (base: string) => {
       const src = PARTS?.get(base);
       if (!src) return null;
@@ -206,7 +219,9 @@ export class RiderModel {
     const helmetP = fromParts('helmet');
     if (helmetP) helmetG.add(helmetP); else helmetG.add(shell, ridge, brim);
     const beanie = new THREE.Group();
-    { const top = new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), helmet); top.scale.set(1, 1.15, 1.1);
+    const beanieP = fromParts('beanie');
+    if (beanieP) beanie.add(beanieP);
+    else { const top = new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), helmet); top.scale.set(1, 1.15, 1.1);
       const cuffB = new THREE.Mesh(new THREE.CylinderGeometry(0.133, 0.135, 0.05, 16), accent); cuffB.position.y = 0.03;
       const pom = new THREE.Mesh(new THREE.IcosahedronGeometry(0.05, 1), accent); pom.position.y = 0.17;
       beanie.add(top, cuffB, pom); }
@@ -239,7 +254,7 @@ export class RiderModel {
     gog.rotation.y = 0; gog.position.set(0, 0.0, 0.015);
     (gog.material as THREE.MeshToonMaterial).side = THREE.DoubleSide;
     const strap = new THREE.Mesh(new THREE.CylinderGeometry(0.128, 0.128, 0.04, 16, 1, true), dark);
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.08, 12), jacket);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.08, 12), jacket2);
     collar.position.y = -0.14;
     const faceP = fromParts('face'), gogP = fromParts('goggles');
     if (faceP && gogP) head.add(helmetG, beanie, viking, crown, cat, faceP, gogP, collar);
@@ -254,6 +269,7 @@ export class RiderModel {
     this.paint.jacket.color.setHex(c.jacket); this.paint.pants.color.setHex(c.pants);
     this.paint.helmet.color.setHex(c.helmet); this.paint.ski.color.setHex(c.skis);
     this.paint.accent.color.setHex(c.accent ?? 0xff7a1a);
+    this.paint.jacket2.color.setHex(jacket2Of(c)); this.paint.pants2.color.setHex(pants2Of(c));
   }
   /** Kopfposition im Modell (für Kamera-Ausschnitte). */
   headPos(out: THREE.Vector3) { return out.copy(this.parts.head.position); }

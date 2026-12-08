@@ -26,9 +26,9 @@ interface Key { p: number; top: number; hor: number; fog: number; sun: number; s
 // p: 0 Sonnenaufgang, 0.25 Mittag, 0.5 Sonnenuntergang, 0.6–0.9 Nacht
 const KEYS: Key[] = [
   { p: 0.00, top: 0x4a78c8, hor: 0xffc6a0, fog: 0xead8d0, sun: 0xffc890, sunI: 1.4, sky: 0xe6e0f2, gnd: 0x6a78b8, hemiI: 1.0, elev: 6 },
-  { p: 0.10, top: 0x3a86e6, hor: 0xd8e8ff, fog: 0xdbe8f8, sun: 0xfff2e2, sunI: 2.1, sky: 0xdcecff, gnd: 0x7890cf, hemiI: 1.1, elev: 32 },
-  { p: 0.25, top: 0x2b86f0, hor: 0xbfe4ff, fog: 0xcfe6fa, sun: 0xfff4e0, sunI: 2.4, sky: 0xd6ecff, gnd: 0x7d9ad6, hemiI: 1.15, elev: 52 },
-  { p: 0.40, top: 0x3a7ee0, hor: 0xd9e6ff, fog: 0xdce6f6, sun: 0xfff0dc, sunI: 2.1, sky: 0xdde8ff, gnd: 0x7a8ccb, hemiI: 1.1, elev: 32 },
+  { p: 0.10, top: 0x3a86e6, hor: 0xd8e8ff, fog: 0xdbe8f8, sun: 0xfff2e2, sunI: 1.95, sky: 0xdcecff, gnd: 0x7890cf, hemiI: 0.98, elev: 32 },
+  { p: 0.25, top: 0x2b86f0, hor: 0xbfe4ff, fog: 0xcfe6fa, sun: 0xfff4e0, sunI: 2.15, sky: 0xd6ecff, gnd: 0x7d9ad6, hemiI: 1.0, elev: 52 },
+  { p: 0.40, top: 0x3a7ee0, hor: 0xd9e6ff, fog: 0xdce6f6, sun: 0xfff0dc, sunI: 1.95, sky: 0xdde8ff, gnd: 0x7a8ccb, hemiI: 0.98, elev: 32 },
   { p: 0.50, top: 0x5b5bb0, hor: 0xff9a6a, fog: 0xe2b8b0, sun: 0xffa070, sunI: 1.3, sky: 0xe8cad6, gnd: 0x5a5a9a, hemiI: 0.95, elev: 5 },
   { p: 0.58, top: 0x1c2452, hor: 0x5a4a86, fog: 0x4a4a78, sun: 0x9fb0ff, sunI: 0.5, sky: 0x5a64a0, gnd: 0x2a3060, hemiI: 0.8, elev: 20 },
   { p: 0.70, top: 0x0b1530, hor: 0x22345e, fog: 0x1e2c4c, sun: 0xa8c0ff, sunI: 0.6, sky: 0x3d5285, gnd: 0x1d2748, hemiI: 0.8, elev: 40 },
@@ -270,7 +270,7 @@ export function terrainMaterial(paint = false, shared?: THREE.Material) {
           float across = pv.r;
           float fw = fwidth(across);
           float cord = smoothstep(0.35, 0.0, fw) * (0.5 + 0.5 * sin(across * 6.2831853 / 1.3));
-          pisteCol *= 1.0 - 0.045 * cord;
+          pisteCol *= 1.0 - 0.03 * cord;
           // Tiefschnee neben der Piste etwas bläulicher, damit man die Piste klar sieht
           vec3 snowCol = mix(vec3(0.80, 0.85, 0.93), vec3(0.90, 0.93, 0.98), aastep(0.86, ny));
           // grosse, weiche Flecken: Helligkeit variiert, das gibt Tiefe und Tempo-Gefühl
