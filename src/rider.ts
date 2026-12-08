@@ -2,6 +2,18 @@
 // Ursprung = zwischen den Füssen, Blick nach +z. Ski- und Snowboard-Haltung.
 import * as THREE from 'three';
 import { gradientMap } from './toon';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+
+// Teile aus Blender (public/models/rider.glb). Fehlen sie, baut die Figur einfache Kapseln.
+let PARTS: Map<string, THREE.Object3D> | null = null;
+export async function loadRiderParts(url: string) {
+  try {
+    const gltf = await new GLTFLoader().loadAsync(url);
+    const m = new Map<string, THREE.Object3D>();
+    gltf.scene.children.forEach((c) => m.set(c.name, c));
+    PARTS = m;
+  } catch (e) { console.warn('Fahrer-Modell nicht geladen, nutze Kapseln', e); }
+}
 
 export interface RiderColors { jacket: number; pants: number; helmet: number; skis: number; accent?: number; }
 export const DEFAULT_COLORS: RiderColors = { jacket: 0x2546c9, pants: 0x1b2233, helmet: 0xf4f4f4, skis: 0xff6a2b, accent: 0xff7a1a };
@@ -97,7 +109,24 @@ export class RiderModel {
     this.board.visible = false;
     this.fig.add(this.board);
 
+    // Blender-Teil klonen und dessen Materialien (nach Name) auf unsere Farben umlegen
+    const byName: Record<string, THREE.Material> = { jacket, pants, accent, dark, sole: mat(0x2a2f3a), metal };
+    const fromParts = (base: string) => {
+      const src = PARTS?.get(base);
+      if (!src) return null;
+      const o = src.clone(true);
+      o.position.set(0, 0, 0); o.rotation.set(0, 0, 0); o.scale.set(1, 1, 1);
+      o.traverse((c) => {
+        const me = c as THREE.Mesh;
+        if (!me.isMesh) return;
+        const swap = (x: THREE.Material) => byName[x.name] ?? jacket;
+        me.material = Array.isArray(me.material) ? me.material.map(swap) : swap(me.material);
+      });
+      return o;
+    };
     const cap = (r: number, len: number, m: THREE.Material, name: string, sx = 1, sz = 1) => {
+      const bp = fromParts(name.replace(/[LR]$/, ''));
+      if (bp) { this.parts[name] = bp; this.fig.add(bp); return bp; }
       const g = new THREE.CapsuleGeometry(r, Math.max(0.001, len - 2 * r), 4, 10);
       g.scale(sx, 1, sz);
       const o = new THREE.Mesh(g, m);
@@ -108,18 +137,21 @@ export class RiderModel {
       cap(0.075, THIGH + 0.08, pants, 'thigh' + sd);
       cap(0.062, SHIN + 0.05, pants, 'shin' + sd);
       // Skischuh: Schale, Sohle, Schnalle
+      const bootP = fromParts('boot');
+      if (bootP) { this.parts['boot' + sd] = bootP; this.fig.add(bootP); }
       const boot = new THREE.Group();
       const shellB = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.24, 0.3).translate(0, 0.02, 0), dark);
       const sole = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.04, 0.33).translate(0, -0.1, 0), mat(0x2a2f3a));
       const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.03, 0.05).translate(0, 0.06, 0.06), accent);
       boot.add(shellB, sole, buckle);
-      this.parts['boot' + sd] = boot; this.fig.add(boot);
+      if (!bootP) { this.parts['boot' + sd] = boot; this.fig.add(boot); }
       cap(0.064, UPPER + 0.06, jacket, 'upper' + sd);
       cap(0.056, FORE + 0.04, jacket, 'fore' + sd);
-      const glove = new THREE.Group();
+      const gloveP = fromParts('glove');
+      const glove = gloveP ?? new THREE.Group();
       const g1 = new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 8), dark); g1.scale.set(1, 1.1, 1.3);
       const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.066, 0.06, 10), accent); cuff.position.y = 0.06;
-      glove.add(g1, cuff);
+      if (!gloveP) glove.add(g1, cuff);
       this.parts['hand' + sd] = glove; this.fig.add(glove);
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 1.15, 5).translate(0, -0.575, 0), metal);
       const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.01, 8), dark);
@@ -133,9 +165,11 @@ export class RiderModel {
       const g = new THREE.CylinderGeometry(r, r, h, 18, 1, true); g.scale(sx, 1, sz);
       const o = new THREE.Mesh(g, m); o.position.y = y; o.userData.noOutline = true; (o.material as THREE.Material).side = THREE.DoubleSide; torso.add(o); return o;
     };
-    ring(0.158, 0.055, 1.31, 0.9, 0.07, accent);
-    ring(0.168, 0.07, 1.33, 0.93, -0.19, jacket);
-    const zip = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.36, 0.012), dark); zip.position.set(0, -0.02, 0.137); torso.add(zip);
+    if (!PARTS?.has('torso')) {
+      ring(0.158, 0.055, 1.31, 0.9, 0.07, accent);
+      ring(0.168, 0.07, 1.33, 0.93, -0.19, jacket);
+      const zip = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.36, 0.012), dark); zip.position.set(0, -0.02, 0.137); torso.add(zip);
+    }
     // Rucksäcke (hängen am Oberkörper, Rücken = -z)
     const packs = new THREE.Group(); torso.add(packs);
     this.packs.none = new THREE.Group();

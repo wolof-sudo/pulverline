@@ -13,7 +13,7 @@ import {
 import { Tunnel } from './tunnel';
 import { Lift, makeSigns } from './lift';
 import { Minimap } from './minimap';
-import { RiderModel } from './rider';
+import { RiderModel, loadRiderParts } from './rider';
 import { Thumbs } from './thumbs';
 import { Spray, Snowfall, Trails, SpeedLines, Sound } from './fx';
 import { TrickScorer } from './tricks';
@@ -77,9 +77,8 @@ const controls = new Controls($('touch'));
 const sound = new Sound();
 const skier = new Skier();
 const scorer = new TrickScorer();
-const rider = new RiderModel();
-const ghostModel = new RiderModel(undefined, true);
-ghostModel.root.visible = false;
+let rider!: RiderModel;
+let ghostModel!: RiderModel;
 let post: Post;
 let tunnel: Tunnel;
 let lift: Lift;
@@ -94,11 +93,16 @@ const speedLines = new SpeedLines($<HTMLCanvasElement>('speed'));
 let fogBase = 0.00026;
 let atmos: Atmosphere;
 const outlined: THREE.Object3D[] = [];
+let farM: THREE.Mesh;
 
 // ---------- Laden ----------
 async function init() {
   const bar = $('loadbar').firstElementChild as HTMLElement;
   const step = async (f: number, txt: string) => { bar.style.width = `${f}%`; $('loadtxt').textContent = txt; await new Promise((r) => setTimeout(r, 16)); };
+  await loadRiderParts('./models/rider.glb');
+  rider = new RiderModel();
+  ghostModel = new RiderModel(undefined, true);
+  ghostModel.root.visible = false;
   await step(10, 'Baue den Berg …');
   atmos = new Atmosphere(scene);
   hemi = atmos.hemi; sun = atmos.sun;
@@ -107,7 +111,7 @@ async function init() {
   const farMat = terrainMaterial(false, tmat);
   scene.add(makeTerrain(tmat, isTouch ? 4 : 3.5));
   await step(40, 'Setze Bäume und Felsen …');
-  const far = makeFarMountains(farMat);
+  const far = makeFarMountains(farMat); farM = far;
   const treesG = makeTrees(isTouch ? 0.7 : 1);
   const rocksM = makeRocks();
   scene.add(far, treesG, rocksM);
@@ -151,7 +155,7 @@ async function init() {
   scene.add(rider.root, ghostModel.root);
   // gezeichneter Look: Toon-Licht überall, Umrisse an Objekten
   toonify(scene);
-  addOutlines(far, 1.6);
+  // Fernberge ohne Umriss: am Rand des Spielbereichs schneidet ihre Hülle das Gelände und zieht lange schwarze Linien
   for (const o of outlined) addOutlines(o, 1);
   // Kicker: nur die blaue Kante umranden, sonst zieht der Umriss schwarze Linien über die Piste
   addOutlines(kickersG, 1, (m) => (m.geometry as THREE.BufferGeometry).type === 'BoxGeometry');
@@ -246,6 +250,7 @@ function refreshCoins() {
 // ---------- Zustand ----------
 type State = 'menu' | 'countdown' | 'run' | 'done';
 let state: State = 'menu';
+let paused = false;
 let ev: CareerEvent | null = null;   // null = Freies Fahren
 let raceT = 0, countT = 0, penalty = 0, gateIdx = 0, missed = 0, points = 0, bestTrick = 0, maxV = 0, crashes = 0, runCoins = 0;
 interface Ghost { time: number; splits: number[]; s: number[]; }
@@ -284,7 +289,8 @@ function startRun(e: CareerEvent | null) {
   ghost = timed() ? (profile.ghosts[e!.id] ?? null) : null;
   ghostModel.root.visible = !!ghost;
   $('tricks').innerHTML = '';
-  $('evName').textContent = e ? e.name : 'Freies Fahren';
+  $('evName').textContent = e ? e.name : '';
+  $('nav').classList.toggle('racing', !!e);
   $('score').lastElementChild!.textContent = e?.kind === 'bigair' ? 'Bester Trick' : 'Trick-Punkte';
   const flipHint: Record<Device, string> = {
     keyboard: 'Flips in der Luft: Bild ↑ vorwärts, Bild ↓ rückwärts',
@@ -297,6 +303,7 @@ function startRun(e: CareerEvent | null) {
 }
 
 function toMenu() {
+  if (paused) setPause(false);
   state = 'menu';
   if (tunnel.active) tunnel.cancel(skier);
   lift.cancel(skier); skipT = -1; $('fade').classList.remove('on');
@@ -308,6 +315,16 @@ function toMenu() {
   saveProfile(profile);
   buildCareer();
   menuT = 0;
+}
+
+// Pause: Spiel anhalten, Karte mit Weiter / Neu starten / Hauptmenü
+function setPause(on: boolean) {
+  if (on && (state === 'menu' || state === 'done')) return;
+  paused = on;
+  $('pause').classList.toggle('open', on);
+  sound.update(0, 0, 0, true);
+  if (on) { $('pTime').textContent = ev ? `${ev.name}: ${fmt(raceT + penalty)}` : 'Freies Fahren'; ($('resumeBtn') as HTMLButtonElement).focus(); }
+  else { last = performance.now(); acc = 0; }
 }
 
 function respawn() {
@@ -447,7 +464,10 @@ function buildMenu() {
     applyQuality();
   });
   $('muteBtn').addEventListener('click', toggleMute);
-  $('pausebtn').addEventListener('click', toMenu);
+  $('pausebtn').addEventListener('click', () => setPause(true));
+  $('resumeBtn').addEventListener('click', () => setPause(false));
+  $('restartBtn').addEventListener('click', () => { setPause(false); startRun(ev); });
+  $('quitBtn').addEventListener('click', toMenu);
   $('againBtn').addEventListener('click', () => startRun(ev));
   $('backBtn').addEventListener('click', toMenu);
   document.querySelectorAll<HTMLElement>('#pShop [data-slot]').forEach((b) => b.addEventListener('click', () => {
@@ -598,15 +618,18 @@ function renderCtrl() {
 controls.onDevice = (d) => { if ($('pCtrl').classList.contains('open')) renderCtrl(); if (d === 'gamepad') note('Controller verbunden'); };
 controls.onButton = (b) => {
   if (b === 'respawn') respawn();
-  else if (b === 'menu') { if (state !== 'menu') toMenu(); }
+  else if (b === 'menu') { if (state === 'done') toMenu(); else if (state !== 'menu') setPause(!paused); }
   else if (b === 'start') { if (state === 'done') startRun(ev); else if (state === 'menu') startRun(null); }
 };
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   if (e.code === 'Escape') {
-    if (state !== 'menu') toMenu();
-    else closePanels();
+    if (state === 'menu') closePanels();
+    else if (state === 'done') toMenu();
+    else setPause(!paused);
+    return;
   }
+  if (paused) return;
   if (e.code === 'Enter' && state === 'done') startRun(ev);
   if (e.code === 'KeyR' && (state === 'run' || state === 'done')) respawn();
   if (e.code === 'KeyM') toggleMute();
@@ -831,6 +854,7 @@ function frame(now: number) {
   if (!manual) tick(dt, true);
 }
 function tick(dt: number, render: boolean) {
+  if (paused) { controls.read(); if (render) post.render(scene, camera); return; }
   time += dt;
   frameAvg += (dt * 1000 - frameAvg) * 0.05;
   if (quality !== 'niedrig' && state === 'run' && !manual && frameAvg > 24) {
@@ -945,8 +969,7 @@ function tick(dt: number, render: boolean) {
   if (state !== 'menu') {
     const tShow = state === 'run' || state === 'done' ? raceT + penalty : 0;
     setText('time', fmt(tShow));
-    setText('sub', !ev ? (tunnel.active ? 'Im Stollen …' : 'Tricks bringen Münzen')
-      : ev.gatePenalty > 0 ? `Tor ${gateIdx}/${gates.length}${penalty > 0 ? `, +${nf(penalty)} s` : ''}`
+    if (ev) setText('sub', ev.gatePenalty > 0 ? `Tor ${gateIdx}/${gates.length}${penalty > 0 ? `, +${nf(penalty)} s` : ''}`
       : ev.kind === 'bigair' ? `Gold ab ${nf(ev.medals[2])}` : `Gold ab ${nf(ev.medals[2])} Pkt`);
     setText('kmh', String(Math.round(skier.speed * 3.6)));
     setText('pts', nf(ev?.kind === 'bigair' ? bestTrick : points));
@@ -970,10 +993,14 @@ init().catch((e) => { console.error(e); showFatal(`Fehler beim Start: ${e?.messa
   get keys() { return controls.keys; },
   get tunnel() { return tunnel; },
   get lift() { return lift; },
+  get scene() { return scene; },
+  get far() { return farM; },
   riderQuat: () => rider.root.quaternion.toArray(),
   camPos: () => camera.position.toArray(),
   get atmos() { return atmos; },
   get state() { return state; },
+  get paused() { return paused; },
+  setPause,
   get ready() { return !!tunnel; },
   startRun: (i: number | null) => startRun(i === null ? null : CAREER[i]),
   openPanel, toMenu,

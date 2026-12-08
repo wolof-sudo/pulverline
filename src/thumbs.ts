@@ -10,7 +10,8 @@ export class Thumbs {
   private renderer: THREE.WebGLRenderer | null = null;
   private scene = new THREE.Scene();
   private cam = new THREE.PerspectiveCamera(30, 1, 0.05, 50);
-  private model = new RiderModel();
+  private _model: RiderModel | null = null;
+  private get model() { if (!this._model) { this._model = new RiderModel(); this.scene.add(this._model.root); addOutlines(this._model.root, 1); } return this._model; }
   private cache = new Map<string, string>();
   private queue: { key: string; it: Item; eq: Record<Slot, string>; cb: (url: string) => void }[] = [];
   private busy = false;
@@ -18,8 +19,6 @@ export class Thumbs {
     this.scene.add(new THREE.HemisphereLight(0xffffff, 0x8899bb, 1.5));
     const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(2, 4, 3); this.scene.add(sun);
     const rim = new THREE.DirectionalLight(0xbfd6ff, 1.2); rim.position.set(-3, 2, -2); this.scene.add(rim);
-    this.scene.add(this.model.root);
-    addOutlines(this.model.root, 1);
   }
   private ensure() {
     if (this.renderer) return this.renderer;
