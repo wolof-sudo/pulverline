@@ -26,3 +26,10 @@ Space halten = laden, loslassen = springen · Shift Boost (Luft: Grab) · R letz
 
 ## Stand / bewusst noch nicht drin
 Rapier (Kollisionen sind im Moment einfache Kreise um Bäume), grosser Berg mit LOD/Streaming, Multiplayer (WebRTC P2P), Touch-Steuerung, Fortschritt.
+
+## Online (P2P)
+
+- `src/net.ts`: PeerJS, Stern-Topologie. Der Host ist der Mittelpunkt, Gäste verbinden sich nur mit ihm. Signaling über den Gratis-Server `0.peerjs.com`, STUN von Google und Cloudflare, kein TURN (manche Netzpaare scheitern deshalb).
+- `src/online.ts`: Lobby-Panel, andere Fahrer mit Namensschild und 120 ms Interpolationspuffer, Punkte auf der Karte.
+- Beitreten per Code oder Link `?join=CODE`. Optional `?turn=user:pass@host:port` für einen eigenen TURN-Server.
+- Test: `node /tmp/peersrv.cjs` (lokaler PeerJS-Server auf 127.0.0.1:9000, siehe Kopf von `scripts/online.mjs`), `npm run build && npx vite preview`, dann `node scripts/online.mjs`.
