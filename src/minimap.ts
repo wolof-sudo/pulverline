@@ -81,7 +81,7 @@ export class Minimap {
     return true;
   }
 
-  draw(x: number, z: number, heading: number, ghost?: { x: number; z: number } | null) {
+  draw(x: number, z: number, heading: number, ghost?: { x: number; z: number } | null, others?: { x: number; z: number }[]) {
     if (!this.w && !this.build()) return;
     const c = this.ctx;
     c.clearRect(0, 0, this.w, this.h);
@@ -92,6 +92,10 @@ export class Minimap {
     if (ghost) {
       c.fillStyle = 'rgba(255,255,255,0.8)';
       c.beginPath(); c.arc(this.mx(ghost.x), this.my(ghost.z), 2.5 * this.dpr, 0, Math.PI * 2); c.fill();
+    }
+    if (others) for (const o of others) {
+      c.fillStyle = '#2546c9'; c.strokeStyle = '#fff'; c.lineWidth = 1.2 * this.dpr;
+      c.beginPath(); c.arc(this.mx(o.x), this.my(o.z), 3.2 * this.dpr, 0, Math.PI * 2); c.fill(); c.stroke();
     }
     // eigener Pfeil (gespiegelte x-Achse)
     const X = this.mx(x), Y = this.my(z);

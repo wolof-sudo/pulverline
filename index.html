@@ -121,6 +121,27 @@ button:focus-visible{outline:3px solid currentColor;outline-offset:3px}
 .cta[disabled]{background:#9aa6b5;box-shadow:0 4px 0 #6f7b8a;cursor:default}
 .ghostbtn{color:var(--ink);font-weight:700;padding:12px 18px;border-radius:12px;background:rgba(16,35,63,.08);min-height:52px}
 
+.ol{display:flex;flex-direction:column;gap:14px}
+.olf{display:flex;flex-direction:column;gap:6px;font-weight:700;font-size:14px}
+.ol input{font:inherit;font-size:18px;padding:12px 14px;border-radius:12px;border:2px solid rgba(16,35,63,.15);background:#fff;color:var(--ink);min-height:52px;max-width:320px}
+.ol input:focus{outline:none;border-color:var(--red)}
+.ol input.code{width:150px;text-transform:uppercase;letter-spacing:.2em;font-weight:800;text-align:center}
+.olrow{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+#olStart{display:flex;flex-direction:column;gap:12px}
+#olStart[hidden],#olLobby[hidden],[hidden]{display:none!important}
+#olLobby{display:flex;flex-direction:column;gap:10px}
+.olcode{display:flex;align-items:center;gap:14px;background:#fff;border-radius:14px;padding:12px 16px;flex-wrap:wrap}
+.olcode span{font-weight:700;opacity:.7}
+.olcode b{font-size:34px;letter-spacing:.18em;font-weight:900;font-stretch:112%}
+.olhead{display:flex;justify-content:space-between;font-size:15px}
+#olPlayers{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px}
+#olPlayers li{background:#fff;border-radius:12px;padding:10px 14px;display:flex;justify-content:space-between;gap:8px;align-items:center}
+#olPlayers li span{font-size:12px;font-weight:700;opacity:.6}
+.olhint{margin:0;opacity:.7;font-size:14px;max-width:60ch}
+.olhint.small{font-size:12px;opacity:.55}
+#olStatus{margin:0;font-weight:700;min-height:1.3em}
+#olStatus.bad{color:#c0271b}
+#rRows td.me{color:var(--red)}
 .online-art{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
 .online-art div{background:#fff;border-radius:14px;padding:16px;font-size:15px}
 .online-art b{display:block;font-stretch:112%;font-weight:800;margin-bottom:4px;font-size:17px}
@@ -295,7 +316,7 @@ body.touch #pts{font-size:22px}
       <button class="mode" id="mCareer"><span class="sign red" aria-hidden="true"></span><b>Karriere</b><span>Fünf Events, Medaillen, Preisgeld.</span></button>
       <button class="mode" id="mFree"><span class="sign blue" aria-hidden="true"></span><b>Freies Fahren</b><span>Kein Timer. Tricks bringen Münzen. Der Berg hat Geheimnisse.</span></button>
       <button class="mode" id="mShop"><span class="sign hang" aria-hidden="true"></span><b>Skiverleih</b><span>Ski, Boards, Anzüge, Brillen, Helme und Rucksäcke.</span></button>
-      <button class="mode" id="mOnline"><span class="sign diamond" aria-hidden="true"></span><b>Online</b><span>Mit Freunden fahren und Rennen. Kommt als Nächstes.</span></button>
+      <button class="mode" id="mOnline"><span class="sign diamond" aria-hidden="true"></span><b>Online</b><span>Mit Freunden fahren und Rennen. Lobby per Code oder Link.</span></button>
     </div>
     <div class="side-foot">
       <button class="chip" id="qualBtn">Grafik: Hoch</button>
@@ -330,11 +351,31 @@ body.touch #pts{font-size:22px}
     <section class="panel" id="pOnline" aria-labelledby="hOnline">
       <h2 id="hOnline">Online</h2>
       <button class="close" data-close aria-label="Schliessen"><svg viewBox="0 0 18 18"><path d="M3 3l12 12M15 3L3 15" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
-      <p class="intro">Wird als Nächstes gebaut. Einer hostet die Runde auf seinem Gerät, die anderen treten mit einem Code bei.</p>
-      <div class="online-art">
-        <div><b>Offene Welt</b>Bis 8 Leute frei am Berg. Rennen und Trick-Duelle spontan starten.</div>
-        <div><b>Online-Rennen</b>Gemeinsamer Start, gleiche Tore, gleiches Ziel.</div>
-        <div><b>Trick-Duell</b>90 Sekunden, die meisten Punkte gewinnen.</div>
+      <p class="intro">Einer hostet die Lobby auf seinem Gerät, bis zu 8 fahren zusammen am Berg. Der Host startet Rennen für alle.</p>
+      <div class="scroll ol">
+        <label class="olf"><span>Dein Name</span><input id="olName" maxlength="16" autocomplete="nickname" placeholder="Fahrer" spellcheck="false"></label>
+        <div id="olStart">
+          <div class="olrow">
+            <button class="cta" id="olHost">Lobby hosten</button>
+          </div>
+          <div class="olrow">
+            <input id="olCode" class="code" maxlength="5" placeholder="CODE" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Lobby-Code">
+            <button class="ghostbtn" id="olJoin">Beitreten</button>
+          </div>
+        </div>
+        <div id="olLobby" hidden>
+          <div class="olcode"><span>Lobby-Code</span><b id="olCodeShow" class="num">…</b><button class="ghostbtn" id="olCopy">Link teilen</button></div>
+          <div class="olhead"><b>Fahrer</b><span id="olCount"></span></div>
+          <ul id="olPlayers"></ul>
+          <p class="olhint">Freies Fahren: einfach im Menü auf «Freies Fahren». Alle in der Lobby sehen sich am Berg.</p>
+          <div class="olrow">
+            <button class="cta" id="olRace">Rennen für alle starten</button>
+            <p id="olWait" class="olhint">Der Host startet die Rennen. Du wirst automatisch an den Start geholt.</p>
+            <button class="ghostbtn" id="olLeave">Lobby verlassen</button>
+          </div>
+        </div>
+        <p id="olStatus" role="status"></p>
+        <p class="olhint small">Die Verbindung läuft direkt zwischen den Geräten. In manchen Firmen-, Schul- oder Handy-Netzen blockiert der Router das. Dann hilft ein anderes WLAN oder ein Hotspot.</p>
       </div>
     </section>
     <section class="panel" id="pCtrl" aria-labelledby="hCtrl">

@@ -20,6 +20,8 @@ import { RiderModel, loadRiderParts } from './rider';
 import { Thumbs } from './thumbs';
 import { Spray, Snowfall, Trails, SpeedLines, Sound } from './fx';
 import { TrickScorer } from './tricks';
+import { Online } from './online';
+import { F_MENU, F_BOOST, F_LIFT, type ResultRow } from './net';
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const hudCache = new Map<string, string>();
@@ -108,6 +110,7 @@ let forest: Forest;
 let terrain: Terrain;
 let tunnelHoles: THREE.Vector3[] = [];
 let npcs: Npcs;
+let online: Online;
 
 // ---------- Laden ----------
 async function init() {
@@ -117,6 +120,13 @@ async function init() {
   rider = new RiderModel();
   ghostModel = new RiderModel(undefined, true);
   ghostModel.root.visible = false;
+  online = new Online({
+    dress, me: () => ({ name: online.myName, eq: { ...profile.equipped } }),
+    startRace: () => { if (paused) setPause(false); startRun(ONLINE_RACE); },
+    results: (rows, final) => { if (state === 'done' && ev === ONLINE_RACE) showOnlineResults(rows, final); },
+    note, inRace: () => ev === ONLINE_RACE && (state === 'countdown' || state === 'run'),
+  });
+  scene.add(online.group);
   await step(10, 'Baue den Berg …');
   atmos = new Atmosphere(scene);
   hemi = atmos.hemi; sun = atmos.sun;
@@ -212,6 +222,8 @@ async function init() {
   $('loading').classList.add('done');
   $('shell').classList.remove('hide');
   requestAnimationFrame(frame);
+  const join = new URLSearchParams(location.search).get('join');
+  if (join) { openPanel('pOnline'); ($('olCode') as HTMLInputElement).value = join; online.join(join); }
 }
 
 const flightN = new THREE.Vector3(0, 1, 0);
@@ -270,7 +282,7 @@ function applyGear(over?: Partial<Record<Slot, string>>) {
   post?.setLens(l.tint, l.contrast, l.sat);
   if (scene.fog) (scene.fog as THREE.FogExp2).density = fogBase * l.fog;
   if (tunnel) tunnel.glow.visible = !!l.reveal;
-  if (!over) skier.tune = tuningFor(profile);
+  if (!over) { skier.tune = tuningFor(profile); online?.net.sendEquip(); }
   $('gearMenu').textContent = gear.name;
 }
 function addCoins(n: number) {
@@ -297,11 +309,15 @@ const GHOST_HZ = 20;
 let ghost: Ghost | null = null;
 let rec: number[] = [], splits: number[] = [], recT = 0;
 let runCount = 0;
+/** Online-Rennen: gleiche Strecke wie die erste Abfahrt, ohne Karriere-Wertung. */
+const ONLINE_RACE: CareerEvent = { ...CAREER[0], id: 'online', name: 'Online-Rennen', desc: '' };
 const timed = () => !!ev && (ev.kind === 'race' || ev.kind === 'gates');
 
-function placeAtStart() {
+function placeAtStart(slot = 0) {
   const z = START_Z - 14;
-  skier.reset(pathX(z), z, pathYaw(z), 0);
+  // Online: nebeneinander starten statt ineinander
+  const off = slot === 0 ? 0 : (slot % 2 ? 1 : -1) * Math.ceil(slot / 2) * 1.6;
+  skier.reset(pathX(z) + off, z, pathYaw(z), 0);
   skier.boost = 0.35;
   camYaw = skier.heading;
   camPos.copy(skier.pos).add(new THREE.Vector3(-Math.sin(camYaw) * 7, 3, -Math.cos(camYaw) * 7));
@@ -319,8 +335,10 @@ function startRun(e: CareerEvent | null) {
   if (tunnel.active) tunnel.cancel(skier);
   lift.cancel(skier); skipT = -1; $('fade').classList.remove('on');
   tunnel.treasureTaken = false;
-  placeAtStart();
+  placeAtStart(e === ONLINE_RACE ? Math.max(0, online.net.players.findIndex((p) => p.id === online.net.myId)) : 0);
   if (e?.piste) { const p = pistes.find((q) => q.id === e.piste); if (p) travelTo(p, true); }
+  $('againBtn').hidden = false;
+  $('againBtn').textContent = 'Nochmal fahren';
   trails.clear(); scorer.reset(); grindRecent.length = 0;
   raceT = 0; penalty = 0; gateIdx = 0; missed = 0; points = 0; bestTrick = 0; maxV = 0; crashes = 0; runCoins = 0;
   rec = []; splits = []; recT = 0;
@@ -344,6 +362,7 @@ function startRun(e: CareerEvent | null) {
 
 function toMenu() {
   if (paused) setPause(false);
+  if (ev === ONLINE_RACE && (state === 'run' || state === 'countdown')) online.net.finish(online.raceN, null, missed);
   state = 'menu';
   if (tunnel.active) tunnel.cancel(skier);
   lift.cancel(skier); skipT = -1; $('fade').classList.remove('on');
@@ -363,6 +382,7 @@ function setPause(on: boolean) {
   paused = on;
   $('pause').classList.toggle('open', on);
   sound.update(0, 0, 0, true);
+  $('restartBtn').hidden = ev === ONLINE_RACE;
   if (on) { $('pTime').textContent = ev ? `${ev.name}: ${fmt(raceT + penalty)}` : 'Freies Fahren'; $('pTravel').hidden = !!ev; ($('resumeBtn') as HTMLButtonElement).focus(); }
   else { last = performance.now(); acc = 0; }
 }
@@ -407,6 +427,15 @@ function finish() {
   state = 'done';
   sound.finish();
   const total = raceT + penalty;
+  if (e === ONLINE_RACE) {
+    online.net.finish(online.raceN, total, missed);
+    addCoins(50); runCoins += 50;
+    $('rTitle').textContent = e.name;
+    $('rMain').textContent = fmt(total);
+    showOnlineResults(online.results, online.resultsFinal);
+    setTimeout(() => { if (state === 'done') { $('results').classList.add('open'); ($('againBtn').hidden ? $('backBtn') : $('againBtn')).focus(); } }, 1100);
+    return;
+  }
   const value = timed() ? total : e.kind === 'bigair' ? bestTrick : points;
   const medal = medalFor(e, value);
   const rec0 = profile.career[e.id] ?? {};
@@ -450,6 +479,25 @@ function finish() {
     td1.textContent = a; td2.textContent = b; tr.append(td1, td2); tb.append(tr);
   }
   setTimeout(() => { if (state === 'done') { $('results').classList.add('open'); $('againBtn').focus(); } }, 1100);
+}
+
+/** Ergebnisliste eines Online-Rennens (wird live nachgeführt, bis alle im Ziel sind). */
+function showOnlineResults(rows: ResultRow[], final: boolean) {
+  const me = online.net.myId;
+  const mine = rows.findIndex((r) => r.id === me);
+  $('rMedal').textContent = final ? (mine >= 0 && rows[mine].time !== null ? `Platz ${mine + 1} von ${rows.length}` : 'Rennen beendet') : 'Warte auf die anderen …';
+  const tb = $('rRows'); tb.innerHTML = '';
+  rows.forEach((r, i) => {
+    const tr = document.createElement('tr');
+    const td1 = document.createElement('td'), td2 = document.createElement('td');
+    td1.textContent = `${r.time !== null ? `${i + 1}. ` : ''}${r.name}`;
+    td2.textContent = r.time !== null ? fmt(r.time) + (r.missed ? ` (${r.missed} Tore)` : '') : r.done ? 'nicht im Ziel' : 'fährt noch';
+    if (r.id === me) { td1.className = td2.className = 'me'; }
+    tr.append(td1, td2); tb.append(tr);
+  });
+  const again = $('againBtn');
+  again.hidden = !online.net.isHost;
+  again.textContent = 'Neues Rennen für alle';
 }
 
 function onTreasure() {
@@ -531,7 +579,7 @@ function buildMenu() {
     $('pTravelList').append(btn);
   }
   $('quitBtn').addEventListener('click', toMenu);
-  $('againBtn').addEventListener('click', () => startRun(ev));
+  $('againBtn').addEventListener('click', () => { if (ev === ONLINE_RACE) { if (online.net.isHost) online.net.startRace(); } else startRun(ev); });
   $('backBtn').addEventListener('click', toMenu);
   document.querySelectorAll<HTMLElement>('#pShop [data-slot]').forEach((b) => b.addEventListener('click', () => {
     shopSlot = b.dataset.slot as Slot;
@@ -682,7 +730,7 @@ controls.onDevice = (d) => { if ($('pCtrl').classList.contains('open')) renderCt
 controls.onButton = (b) => {
   if (b === 'respawn') respawn();
   else if (b === 'menu') { if (state === 'done') toMenu(); else if (state !== 'menu') setPause(!paused); }
-  else if (b === 'start') { if (state === 'done') startRun(ev); else if (state === 'menu') startRun(null); }
+  else if (b === 'start') { if (state === 'done') { if (ev !== ONLINE_RACE) startRun(ev); } else if (state === 'menu') startRun(null); }
 };
 // Tab gewechselt oder App im Hintergrund: automatisch pausieren statt blind weiterfahren
 document.addEventListener('visibilitychange', () => { if (document.hidden && (state === 'run' || state === 'countdown') && !paused) setPause(true); });
@@ -695,7 +743,7 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (paused) return;
-  if (e.code === 'Enter' && state === 'done') startRun(ev);
+  if (e.code === 'Enter' && state === 'done' && ev !== ONLINE_RACE) startRun(ev);
   if (e.code === 'KeyR' && (state === 'run' || state === 'done')) respawn();
   if (e.code === 'KeyM') toggleMute();
 });
@@ -958,6 +1006,15 @@ function recordGhost(dt: number) {
     rec.push(skier.pos.x, skier.pos.y, skier.pos.z, q.x, q.y, q.z, q.w);
   }
 }
+const myPose = [0, 0];
+/** eigener Zustand fürs Netz */
+function mySnap() {
+  const p = rider.root.position, q = rider.root.quaternion;
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  const flags = (state === 'menu' ? F_MENU : 0) | (skier.boosting ? F_BOOST : 0) | (lift.riding ? F_LIFT : 0);
+  return [r3(performance.now() / 1000), r3(p.x), r3(p.y), r3(p.z), r3(q.x), r3(q.y), r3(q.z), r3(q.w),
+    r3(myPose[0]), myPose[1], r3(skier.landSquash), r3(skier.crashT), r3(skier.steerSm), flags];
+}
 const gq1 = new THREE.Quaternion(), gq2 = new THREE.Quaternion();
 function updateGhost() {
   if (!ghost || !ghostModel.root.visible) return;
@@ -1031,7 +1088,7 @@ function tick(dt: number, render: boolean) {
     balEl.classList.toggle('on', on);
     if (on) balDot.style.transform = `translateX(${(-skier.balance * 70).toFixed(1)}px)`;
   }
-  if (state !== 'menu' && (frameNo++ & 1) === 0) minimap.draw(skier.pos.x, skier.pos.z, skier.heading);
+  if (state !== 'menu' && (frameNo++ & 1) === 0) minimap.draw(skier.pos.x, skier.pos.z, skier.heading, null, online.others());
   if (state !== 'menu' && !tunnel.active && (skier.pos.z > Z_MAX - 15 || skier.pos.x < X_MIN + 10 || skier.pos.x > X_MAX - 10)) {
     if (!ev && skier.pos.z > Z_MAX - 15) { placeAtStart(); skier.speed = 0; note('Zurück am Start'); }
     else respawn();
@@ -1057,13 +1114,16 @@ function tick(dt: number, render: boolean) {
     skier.orientation(tmpQ, alignN);
     rider.root.position.copy(skier.pos);
     rider.root.quaternion.slerp(tmpQ, skier.onGround ? Math.min(1, dt * 12) : 1);
-    rider.pose(lift.riding ? 1 : skier.onGround ? Math.max(skier.tuck, skier.charge * 0.8) : skier.tuck * 0.6, !skier.onGround && inp.shift ? 1 : 0, skier.landSquash, skier.crashT, time, skier.steerSm);
+    myPose[0] = lift.riding ? 1 : skier.onGround ? Math.max(skier.tuck, skier.charge * 0.8) : skier.tuck * 0.6;
+    myPose[1] = !skier.onGround && inp.shift ? 1 : 0;
+    rider.pose(myPose[0], myPose[1], skier.landSquash, skier.crashT, time, skier.steerSm);
     rider.flicker(time, skier.boosting ? 1.3 : 0.35);
   }
   rider.root.visible = true;
   if (state !== 'menu' && camera.view?.enabled) { camera.clearViewOffset(); lobbyOff = 0; }
   recordGhost(dt);
   updateGhost();
+  online.update(dt, time, mySnap);
 
   // Effekte
   if (skier.onGround && skier.speed > 3 && !skier.frozen && !tunnel.active && state !== 'menu') {
@@ -1155,6 +1215,8 @@ init().catch((e) => { console.error(e); showFatal(`Fehler beim Start: ${e?.messa
   get paused() { return paused; },
   debugCam(c: number[] | null) { camOverride = c; },
   get npcs() { return npcs; },
+  get online() { return online; },
+  finishZ: FINISH_Z, pathX,
   info: () => ({ calls: renderer.info.render.calls, tris: renderer.info.render.triangles, geos: renderer.info.memory.geometries }),
   setPause,
   get ready() { return !!tunnel; },
