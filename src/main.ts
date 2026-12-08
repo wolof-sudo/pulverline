@@ -1011,6 +1011,7 @@ init().catch((e) => { console.error(e); showFatal(`Fehler beim Start: ${e?.messa
   get scene() { return scene; },
   get far() { return farM; },
   riderQuat: () => rider.root.quaternion.toArray(),
+  riderRoot: () => rider.root.position.clone(),
   camPos: () => camera.position.toArray(),
   get atmos() { return atmos; },
   get state() { return state; },

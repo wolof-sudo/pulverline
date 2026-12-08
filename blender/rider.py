@@ -65,5 +65,66 @@ join('boot', [
     (box(0.156, 0.03, 0.022, at=(0, -0.03, 0.12)), ACCENT),
     (box(0.04, 0.03, 0.03, at=(0.0, 0.135, -0.08)), METAL),
 ])
+# ---------------- Kopf: Helm, Brille, Gesicht ----------------
+# Kopf-Koordinaten (nicht Knochen): Z oben, vorne = -Y. Ursprung = Mitte der Brille.
+HELMET, GOGGLE, SKIN = mat('helmet', (0.95, 0.95, 0.95)), mat('goggle', (1.0, 0.6, 0.2)), mat('skin', (0.85, 0.62, 0.48))
+import bmesh as _bm
+from mathutils import Matrix as _M
+
+def arc_band(r_out, r_in, h, a0, a1, seg=18, z=0.0):
+    """Gebogenes Band um die Z-Achse; Winkel 0 = vorne (-Y)."""
+    bm = _bm.new()
+    rings = []
+    for i in range(seg + 1):
+        a = a0 + (a1 - a0) * i / seg
+        sx, sy = math.sin(a), -math.cos(a)
+        rings.append([bm.verts.new((sx * r, sy * r, z + dz)) for r, dz in ((r_out, -h / 2), (r_out, h / 2), (r_in, h / 2), (r_in, -h / 2))])
+    for a, b in zip(rings, rings[1:]):
+        for k in range(4):
+            bm.faces.new((a[k], b[k], b[(k + 1) % 4], a[(k + 1) % 4]))
+    bm.faces.new(list(reversed(rings[0]))); bm.faces.new(rings[-1])
+    _bm.ops.recalc_face_normals(bm, faces=bm.faces)
+    return bm
+
+# Helmschale: hinten tiefer als vorne, mit Wandstärke
+shell = sphere(0.138, at=(0, 0.008, 0.012), scale=(1.0, 1.15, 1.08), sub=3)
+_bm.ops.bisect_plane(shell, geom=list(shell.verts) + list(shell.edges) + list(shell.faces), plane_co=(0, 0, 0.012), plane_no=(0, 0.28, 1), clear_inner=True)
+_bm.ops.solidify(shell, geom=list(shell.faces), thickness=0.012)
+_bm.ops.recalc_face_normals(shell, faces=shell.faces)
+hp = [(shell, HELMET)]
+# Mittelstreifen entlang der Schale (Akzentfarbe), folgt der Ellipse der Schale
+def stripe(w, a0, a1, seg=16, off=0.005):
+    bm = _bm.new(); rows = []
+    for i in range(seg + 1):
+        a = a0 + (a1 - a0) * i / seg
+        ry, rz = 0.138 * 1.15 + off, 0.138 * 1.08 + off
+        y, z = math.sin(a) * ry + 0.008, math.cos(a) * rz + 0.012
+        ny, nz = math.sin(a) / ry, math.cos(a) / rz; l = math.hypot(ny, nz); ny, nz = ny / l, nz / l
+        t = 0.008
+        rows.append([bm.verts.new(p) for p in ((-w / 2, y, z), (w / 2, y, z), (w / 2, y + ny * t, z + nz * t), (-w / 2, y + ny * t, z + nz * t))])
+    for r0, r1 in zip(rows, rows[1:]):
+        for k in range(4): bm.faces.new((r0[k], r1[k], r1[(k + 1) % 4], r0[(k + 1) % 4]))
+    bm.faces.new(list(reversed(rows[0]))); bm.faces.new(rows[-1])
+    _bm.ops.recalc_face_normals(bm, faces=bm.faces)
+    return bm
+hp.append((stripe(0.036, -1.15, 1.75), ACCENT))
+for sx in (-1, 1):
+    hp.append((sphere(0.045, at=(sx * 0.128, 0.02, -0.035), scale=(0.45, 1.0, 1.15), sub=2), DARK))   # Ohrpolster
+join('helmet', hp, smooth=True)
+
+# Brille: Rahmen, gewölbtes Glas, Band hinten
+gog = [(arc_band(0.15, 0.137, 0.064, -1.15, 1.15), DARK),
+       (arc_band(0.1525, 0.148, 0.048, -1.0, 1.0, seg=16), GOGGLE),
+       (arc_band(0.147, 0.141, 0.036, 1.2, 2 * math.pi - 1.2, seg=20), ACCENT),
+       (box(0.022, 0.012, 0.03, at=(0, -0.156, -0.022)), DARK)]
+join('goggles', gog, smooth=True)
+
+# Gesicht mit Nase und Halstuch (verdeckt Mund und Kinn)
+face = [(sphere(0.104, at=(0, -0.008, -0.03), scale=(0.95, 1.05, 1.12), sub=3), SKIN),
+        (sphere(0.02, at=(0, -0.112, -0.045), scale=(0.75, 1.0, 1.2), sub=2), SKIN),
+        (loft([(-0.17, 0.078, 0.078, 0, 0.0), (-0.13, 0.096, 0.1, 0, -0.018), (-0.1, 0.104, 0.112, 0, -0.024), (-0.078, 0.1, 0.108, 0, -0.024)], seg=14, cap_top=False, cap_bottom=False), DARK),
+        (loft([(-0.088, 0.103, 0.111, 0, -0.024), (-0.076, 0.1, 0.108, 0, -0.024)], seg=14, cap_top=False, cap_bottom=False), ACCENT)]
+join('face', face, smooth=True)
+
 export(sys.argv[-1])
 print('exportiert', sys.argv[-1])

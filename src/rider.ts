@@ -110,7 +110,7 @@ export class RiderModel {
     this.fig.add(this.board);
 
     // Blender-Teil klonen und dessen Materialien (nach Name) auf unsere Farben umlegen
-    const byName: Record<string, THREE.Material> = { jacket, pants, accent, dark, sole: mat(0x2a2f3a), metal };
+    const byName: Record<string, THREE.Material> = { jacket, pants, accent, dark, sole: mat(0x2a2f3a), metal, helmet, goggle, skin };
     const fromParts = (base: string) => {
       const src = PARTS?.get(base);
       if (!src) return null;
@@ -202,7 +202,8 @@ export class RiderModel {
     shell.scale.set(1, 1.08, 1.14); shell.position.y = 0.005;
     const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.03, 0.26).translate(0, 0.14, -0.01), accent);
     const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.012, 14, 1, false, -0.9, 1.8), helmet); brim.position.set(0, 0.04, 0.075);
-    helmetG.add(shell, ridge, brim);
+    const helmetP = fromParts('helmet');
+    if (helmetP) helmetG.add(helmetP); else helmetG.add(shell, ridge, brim);
     const beanie = new THREE.Group();
     { const top = new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), helmet); top.scale.set(1, 1.15, 1.1);
       const cuffB = new THREE.Mesh(new THREE.CylinderGeometry(0.133, 0.135, 0.05, 16), accent); cuffB.position.y = 0.03;
@@ -239,7 +240,9 @@ export class RiderModel {
     const strap = new THREE.Mesh(new THREE.CylinderGeometry(0.128, 0.128, 0.04, 16, 1, true), dark);
     const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.08, 12), jacket);
     collar.position.y = -0.14;
-    head.add(helmetG, beanie, viking, crown, cat, face, gog, strap, collar);
+    const faceP = fromParts('face'), gogP = fromParts('goggles');
+    if (faceP && gogP) head.add(helmetG, beanie, viking, crown, cat, faceP, gogP, collar);
+    else head.add(helmetG, beanie, viking, crown, cat, face, gog, strap, collar);
     this.parts.head = head; this.fig.add(head);
 
     this.fig.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = !ghost; } });
