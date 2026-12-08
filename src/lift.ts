@@ -1,7 +1,7 @@
 // Sesselbahn: Masten, Seil, umlaufende Sessel, Tal- und Bergstation, und das Hochfahren.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { liftTowers, liftCable, LIFT_HANG, baseHeight, pathX, pathYaw } from './world';
+import { LIFT_HANG, baseHeight, lifts, type LiftDef } from './world';
 import type { Skier, Input } from './skier';
 
 const OFF = 2.2;          // Abstand Seil Berg-/Talfahrt von der Mitte
@@ -25,7 +25,7 @@ class Line {
   pts: THREE.Vector3[] = [];
   cum: number[] = [];
   len = 0;
-  constructor(reverse: boolean) {
+  constructor(liftCable: THREE.Vector3[], reverse: boolean) {
     const n = liftCable.length;
     const base = reverse ? [...liftCable].reverse() : liftCable;
     for (let i = 0; i < n; i++) {
@@ -57,8 +57,8 @@ class Line {
 export class Lift {
   group = new THREE.Group();
   riding = false;
-  private up = new Line(false);
-  private down = new Line(true);
+  private up: Line;
+  private down: Line;
   private chairs: THREE.InstancedMesh;
   nChairs: number;
   /** Fahrtrichtung beim Einstieg (waagrecht) */
@@ -76,7 +76,10 @@ export class Lift {
   board = new THREE.Vector3();
   onArrive: (() => void) | null = null;
 
-  constructor() {
+  constructor(public def: LiftDef = lifts[0]) {
+    const liftTowers = def.towers, liftCable = def.cable;
+    this.up = new Line(liftCable, false);
+    this.down = new Line(liftCable, true);
     const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7 });
     // Masten
     const parts: THREE.BufferGeometry[] = [];
@@ -145,10 +148,13 @@ export class Lift {
     this.nChairs = Math.floor((this.up.len + this.down.len) / SPACING);
     this.chairs = new THREE.InstancedMesh(cg, mat, this.nChairs);
     this.chairs.castShadow = true;
-    this.chairs.frustumCulled = false;
+    // feste Hülle um die ganze Bahn: so fällt sie weg, wenn sie nicht im Bild ist
+    const box = new THREE.Box3().setFromPoints(liftCable);
+    this.chairs.boundingSphere = box.getBoundingSphere(new THREE.Sphere());
+    this.chairs.boundingSphere.radius += 8;
     this.group.add(this.chairs);
 
-    const b0 = liftCable[0], b1 = liftCable[1];
+    const b0 = this.def.cable[0], b1 = this.def.cable[1];
     const d = this.tmp.set(b1.x - b0.x, 0, b1.z - b0.z).normalize();
     this.board.set(b0.x - d.x * 3, 0, b0.z - d.z * 3);
     this.boardDir.copy(d);
@@ -245,8 +251,8 @@ export class Lift {
   private arrive(skier: Skier) {
     this.riding = false;
     skier.external = false;
-    const z = -26;
-    skier.reset(pathX(z) + 6, z, pathYaw(z), 5);
+    const e = this.def.exit;
+    skier.reset(e.x, e.z, e.yaw, 5);
     this.onArrive?.();
   }
 }

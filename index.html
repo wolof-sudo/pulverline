@@ -217,8 +217,26 @@ body.touch #prompt{bottom:auto;top:calc(26% + var(--safe-t))}
 #pTime{font-size:15px;opacity:.7;margin:6px 0 18px}
 #pause .col{display:flex;flex-direction:column;gap:10px}
 #pause .col button{width:100%;min-height:48px}
+#bal{position:fixed;left:50%;top:58%;width:160px;margin-left:-80px;height:34px;opacity:0;pointer-events:none;transition:opacity 120ms ease-in;color:#fff;font-size:12px;font-weight:700;text-align:center;text-shadow:0 1px 3px rgba(0,0,0,.5)}
+#bal.on{opacity:1;transition:opacity 150ms cubic-bezier(0.16,1,0.3,1)}
+#bal .track{position:absolute;top:0;left:0;right:0;height:10px;border-radius:5px;background:linear-gradient(90deg,#d52b1e,#ffb21a 25%,#2fb47c 42%,#2fb47c 58%,#ffb21a 75%,#d52b1e);box-shadow:0 2px 8px rgba(0,0,0,.3)}
+#balDot{position:absolute;top:-4px;left:72px;width:16px;height:18px;border-radius:5px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.4)}
+#bal span{position:absolute;top:16px;left:0;right:0}
+#pTravel .sub{margin:18px 0 8px;font-weight:700;font-size:14px}
+#pTravelList{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#pTravelList button{min-height:44px;border-radius:12px;background:#e3eaf3;color:var(--ink);font:inherit;font-size:14px;display:flex;align-items:center;gap:8px;padding:0 12px;text-align:left;border:0;cursor:pointer}
+#pTravelList i{width:12px;height:12px;border-radius:3px;flex:none}
 #pause .hint{margin:14px 0 0;font-size:13px;opacity:.6}
-body.touch #pause .hint{display:none}
+body.touch #bal{position:fixed;left:50%;top:58%;width:160px;margin-left:-80px;height:34px;opacity:0;pointer-events:none;transition:opacity 120ms ease-in;color:#fff;font-size:12px;font-weight:700;text-align:center;text-shadow:0 1px 3px rgba(0,0,0,.5)}
+#bal.on{opacity:1;transition:opacity 150ms cubic-bezier(0.16,1,0.3,1)}
+#bal .track{position:absolute;top:0;left:0;right:0;height:10px;border-radius:5px;background:linear-gradient(90deg,#d52b1e,#ffb21a 25%,#2fb47c 42%,#2fb47c 58%,#ffb21a 75%,#d52b1e);box-shadow:0 2px 8px rgba(0,0,0,.3)}
+#balDot{position:absolute;top:-4px;left:72px;width:16px;height:18px;border-radius:5px;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.4)}
+#bal span{position:absolute;top:16px;left:0;right:0}
+#pTravel .sub{margin:18px 0 8px;font-weight:700;font-size:14px}
+#pTravelList{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#pTravelList button{min-height:44px;border-radius:12px;background:#e3eaf3;color:var(--ink);font:inherit;font-size:14px;display:flex;align-items:center;gap:8px;padding:0 12px;text-align:left;border:0;cursor:pointer}
+#pTravelList i{width:12px;height:12px;border-radius:3px;flex:none}
+#pause .hint{display:none}
 #toasts{position:fixed;left:50%;bottom:calc(84px + var(--safe-b));transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}
 .toast{background:var(--ink2);padding:10px 16px;border-radius:12px;font-weight:600;font-size:15px;animation:toast 3.2s var(--ease-out) forwards;white-space:nowrap}
 @keyframes toast{0%{opacity:0;transform:translateY(8px)}8%{opacity:1;transform:none}85%{opacity:1}100%{opacity:0}}
@@ -383,10 +401,12 @@ body.touch #pts{font-size:22px}
     <div id="pTitle">Pause</div>
     <div id="pTime"></div>
     <div class="col"><button class="cta" id="resumeBtn">Weiterfahren</button><button class="ghostbtn" id="restartBtn">Neu starten</button><button class="ghostbtn" id="quitBtn">Zum Hauptmenü</button></div>
+    <div id="pTravel"><div class="sub">Zu einer Piste reisen</div><div id="pTravelList"></div></div>
     <p class="hint"><kbd>Esc</kbd> geht zurück ins Spiel</p>
   </div>
 </div>
 <div id="toasts" aria-live="polite"></div>
+<div id="bal" aria-hidden="true"><div class="track"><i></i></div><div id="balDot"></div><span>Balance</span></div>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

@@ -1,8 +1,8 @@
 import * as THREE from 'three';
 import { Skier, emptyInput } from './skier';
-import { gates, pathX, path2X, path2Yaw, pathYaw, FINISH_Z, START_Z, groundHeight, Z_MAX, X_MIN, X_MAX } from './world';
+import { lifts as worldLifts, rails, pistes, nearestPiste, LEVEL_COLOR, type Piste, gates, pathX, path2X, pathYaw, FINISH_Z, START_Z, groundHeight, Z_MAX, X_MIN, X_MAX } from './world';
 import { makeMarkers, makeKickers, makeGates, makeArch, type GateView } from './scenery';
-import { Atmosphere, makeLamps, terrainMaterial, makeTerrain, makeFarMountains, makeTrees, makeRocks, SUN_DIR } from './stylized';
+import { Atmosphere, makeLamps, terrainMaterial, Terrain, makeFarMountains, Forest, makeRocks, updateTiles, SUN_DIR } from './stylized';
 import { toonify, addOutlines } from './toon';
 import { Post } from './post';
 import { Controls, type Device } from './input';
@@ -15,6 +15,7 @@ import { Lift, makeSigns } from './lift';
 import { Minimap } from './minimap';
 import { makeBuildings, updateWindows, addStations, type BuildingSet } from './buildings';
 import { Npcs } from './npcs';
+import { makeRails } from './park';
 import { RiderModel, loadRiderParts } from './rider';
 import { Thumbs } from './thumbs';
 import { Spray, Snowfall, Trails, SpeedLines, Sound } from './fx';
@@ -85,6 +86,9 @@ let ghostModel!: RiderModel;
 let post: Post;
 let tunnel: Tunnel;
 let lift: Lift;
+const grindRecent: string[] = [];
+const balEl = document.getElementById('bal')!, balDot = document.getElementById('balDot')!;
+const allLifts: Lift[] = [];
 let minimap: Minimap;
 let promptKey = '';
 let prevJumpLift = false;
@@ -99,6 +103,9 @@ const outlined: THREE.Object3D[] = [];
 let farM: THREE.Mesh;
 let houses: BuildingSet | null = null;
 const treeHulls: THREE.Mesh[] = [];
+const tileGroups: THREE.Object3D[] = [];
+let forest: Forest;
+let terrain: Terrain;
 let tunnelHoles: THREE.Vector3[] = [];
 let npcs: Npcs;
 
@@ -116,10 +123,12 @@ async function init() {
   fogBase = (scene.fog as THREE.FogExp2).density;
   const tmat = terrainMaterial(true);
   const farMat = terrainMaterial(false, tmat);
-  scene.add(makeTerrain(tmat, isTouch ? 4 : 3.5));
+  terrain = new Terrain(tmat, isTouch ? 4 : 3.5, isTouch ? 420 : 560);
+  scene.add(terrain.group);
   await step(40, 'Setze Bäume und Felsen …');
   const far = makeFarMountains(farMat); farM = far;
-  const treesG = makeTrees(isTouch ? 0.7 : 1);
+  forest = new Forest(isTouch ? 0.7 : 1, isTouch ? 150 : 220, isTouch ? 750 : 1000);
+  const treesG = forest.group;
   const rocksM = makeRocks();
   scene.add(far, treesG, rocksM);
   try {
@@ -136,7 +145,11 @@ async function init() {
   gateViews = makeGates();
   gateViews.forEach((g) => scene.add(g.group));
   const arch1 = makeArch(START_Z, 'PULVERLINE', 'START', '#10233f'), arch2 = makeArch(FINISH_Z, 'ZIEL', 'PULVERLINE', '#d52b1e');
-  scene.add(arch1, arch2);
+  const parkP = pistes.find((p) => p.id === 'park')!;
+  const arch3 = makeArch(250, 'SNOWPARK', 'KICKER · RAILS · BOXEN', '#ff7a1a', parkP.x, parkP.half);
+  const railsM = makeRails();
+  scene.add(arch1, arch2, arch3, railsM);
+  outlined.push(arch3, railsM);
   outlined.push(treesG, rocksM, markers, arch1, arch2, lamps.group, ...gateViews.map((g) => g.group));
 
   tunnel = new Tunnel();
@@ -149,11 +162,15 @@ async function init() {
   minimap = new Minimap($('minimap') as HTMLCanvasElement);
   window.addEventListener('resize', () => minimap.invalidate());
   lift = new Lift();
-  scene.add(lift.group);
-  if (houses) addStations(houses, lift.stationSpots);
+  allLifts.push(lift, ...worldLifts.slice(1).map((d) => new Lift(d)));
+  for (const L of allLifts) {
+    scene.add(L.group);
+    if (houses) addStations(houses, L.stationSpots);
+    outlined.push(L.group);
+    if (L !== lift) L.onArrive = () => { toast('Bergstation', L.def.name.replace('Sesselbahn ', '')); camYaw = skier.heading; };
+  }
   npcs = new Npcs(lift, isTouch ? { skiers: 5, riders: 5 } : { skiers: 7, riders: 8 });
   scene.add(npcs.group);
-  outlined.push(lift.group);
   const deck = makeLobbyDeck(); scene.add(deck); outlined.push(deck);
   {
     // Wegweiser zwischen den Pisten an der Abzweigung, Blick bergauf (Richtung -z)
@@ -178,12 +195,17 @@ async function init() {
   addOutlines(rider.root, 1.2);
   // Umrisse ferner Baum-Kacheln abschalten (sieht man auf Distanz kaum, kostet aber viele Dreiecke)
   treesG.children.forEach((c) => c.children.forEach((h) => { if (h.userData.outline) treeHulls.push(h as THREE.Mesh); }));
+  tileGroups.push(treesG, rocksM);
+  rocksM.children.forEach((c) => c.children.forEach((h) => { if (h.userData.outline) treeHulls.push(h as THREE.Mesh); }));
 
   post = new Post(renderer, scene, camera);
   bar.style.width = '100%';
   applyQuality();
   applyGear();
   placeAtStart();
+  terrain.update(camera.position, 99);
+  terrain.update(skier.pos, 99);
+  forest.update(camera.position, true);
   // Shader vorab kompilieren, damit das erste Bild nicht hängt
   renderer.compile(scene, camera);
   buildMenu();
@@ -298,7 +320,8 @@ function startRun(e: CareerEvent | null) {
   lift.cancel(skier); skipT = -1; $('fade').classList.remove('on');
   tunnel.treasureTaken = false;
   placeAtStart();
-  trails.clear(); scorer.reset();
+  if (e?.piste) { const p = pistes.find((q) => q.id === e.piste); if (p) travelTo(p, true); }
+  trails.clear(); scorer.reset(); grindRecent.length = 0;
   raceT = 0; penalty = 0; gateIdx = 0; missed = 0; points = 0; bestTrick = 0; maxV = 0; crashes = 0; runCoins = 0;
   rec = []; splits = []; recT = 0;
   const showGates = !!e && e.gatePenalty > 0;
@@ -340,9 +363,24 @@ function setPause(on: boolean) {
   paused = on;
   $('pause').classList.toggle('open', on);
   sound.update(0, 0, 0, true);
-  if (on) { $('pTime').textContent = ev ? `${ev.name}: ${fmt(raceT + penalty)}` : 'Freies Fahren'; ($('resumeBtn') as HTMLButtonElement).focus(); }
+  if (on) { $('pTime').textContent = ev ? `${ev.name}: ${fmt(raceT + penalty)}` : 'Freies Fahren'; $('pTravel').hidden = !!ev; ($('resumeBtn') as HTMLButtonElement).focus(); }
   else { last = performance.now(); acc = 0; }
 }
+
+/** Schnellreise: oben an den Start einer Piste. */
+function travelTo(p: Piste, quiet = false) {
+  if (tunnel.active) tunnel.cancel(skier);
+  lift.cancel(skier); skipT = -1; $('fade').classList.remove('on');
+  const z = p.id === 'pulverline' ? START_Z - 14 : Math.max(p.z0 + 26, -20);
+  skier.reset(p.x(z), z, Math.atan2(p.x(z + 1) - p.x(z - 1), 2), 0);
+  camYaw = skier.heading;
+  camPos.copy(skier.pos).add(tmpV.set(-Math.sin(camYaw) * 7, 3, -Math.cos(camYaw) * 7));
+  camY = skier.pos.y;
+  trails.update(skier.pos, skier.heading, false, 0);
+  terrain.update(skier.pos, 99);
+  if (!quiet) toast(p.name, LEVEL_NAME[p.level]);
+}
+const LEVEL_NAME: Record<Piste['level'], string> = { blue: 'Blaue Piste', red: 'Rote Piste', black: 'Schwarze Piste', park: 'Kicker, Rails und Boxen' };
 
 function respawn() {
   if (state === 'menu') return;
@@ -350,9 +388,9 @@ function respawn() {
   lift.cancel(skier); skipT = -1; $('fade').classList.remove('on');
   if (!ev) {
     // freies Fahren: auf der nächsten Piste etwas weiter oben wieder hinstellen
-    const z = Math.max(START_Z - 14, skier.pos.z - 12);
-    const on2 = Math.abs(skier.pos.x - path2X(z)) < Math.abs(skier.pos.x - pathX(z));
-    skier.reset(on2 ? path2X(z) : pathX(z), z, on2 ? path2Yaw(z) : pathYaw(z), 8);
+    const near = nearestPiste(skier.pos.x, skier.pos.z).piste;
+    const z = Math.min(near.z1 - 20, Math.max(START_Z - 14, near.z0 + 10, skier.pos.z - 12));
+    skier.reset(near.x(z), z, Math.atan2(near.x(z + 1) - near.x(z - 1), 2), 8);
     trails.update(skier.pos, skier.heading, false, 0);
     return;
   }
@@ -484,6 +522,14 @@ function buildMenu() {
   $('pausebtn').addEventListener('click', () => setPause(true));
   $('resumeBtn').addEventListener('click', () => setPause(false));
   $('restartBtn').addEventListener('click', () => { setPause(false); startRun(ev); });
+  // Schnellreise-Knöpfe, sortiert von West nach Ost wie auf der Karte (gespiegelt: Osten links)
+  for (const p of [...pistes].sort((a, b) => b.x(600) - a.x(600))) {
+    const btn = document.createElement('button');
+    btn.className = 'travel';
+    btn.innerHTML = `<i style="background:${LEVEL_COLOR[p.level]}"></i>${p.name}`;
+    btn.addEventListener('click', () => { setPause(false); travelTo(p); });
+    $('pTravelList').append(btn);
+  }
   $('quitBtn').addEventListener('click', toMenu);
   $('againBtn').addEventListener('click', () => startRun(ev));
   $('backBtn').addEventListener('click', toMenu);
@@ -842,6 +888,25 @@ function handleEvents() {
       spray.emit(skier.pos, emitV.copy(skier.vel).multiplyScalar(0.3).setY(2), 5, 90, 0.5);
       sound.thump(0.9);
       toast(e.reason === 'tree' ? 'Baum!' : 'Sturz', 'gleich geht\'s weiter', true);
+    } else if (e.type === 'grind') {
+      if (e.bail) { toast('Abgerutscht', 'Lenken hält die Balance', true); continue; }
+      if (e.time < 0.25) continue;
+      const name = `${e.side ? 'Boardslide' : '50-50'} ${e.kind === 'rail' ? 'Rail' : 'Box'}`;
+      const reps = grindRecent.filter((n) => n === name).length;
+      grindRecent.push(name); if (grindRecent.length > 5) grindRecent.shift();
+      const base = e.time * (e.kind === 'rail' ? 1200 : 800) * (e.side ? 1.5 : 1) * (0.7 + 0.6 * e.balance);
+      const pts = Math.round(base * Math.pow(0.7, reps) / 10) * 10;
+      const tags = [`${e.time.toFixed(1)} s`];
+      if (e.balance > 0.6) tags.push('Ruhig');
+      if (reps) tags.push(`Wiederholt ×${Math.pow(0.7, reps).toFixed(2)}`);
+      if (state === 'run') {
+        points += pts; bestTrick = Math.max(bestTrick, pts);
+        skier.boost = Math.min(1, skier.boost + pts / 6000);
+        const c = Math.round(pts / 8);
+        addCoins(c); runCoins += c;
+        toast(`${name}  +${nf(pts)}`, [...tags, `${nf(c)} Münzen`].join(' · '));
+        sound.trick();
+      }
     } else if (e.type === 'bump') {
       sound.thump(0.5);
       spray.emit(skier.pos, emitV.set(0, 1.5, 0), 3, 25, 0.3);
@@ -947,17 +1012,25 @@ function tick(dt: number, render: boolean) {
       else { skier.step(STEP, inp); tunnel.tryEnter(skier); }
       acc -= STEP;
     }
-    lift.update(dt, null, null);
+    // die nächste Talstation ist die aktive Bahn
+    let bd = Infinity;
+    for (const L of allLifts) { const d = Math.hypot(skier.pos.x - L.board.x, skier.pos.z - L.board.z); if (d < bd) { bd = d; lift = L; } }
     if (state === 'run' && !ev && !tunnel.active && lift.canBoard(skier) && inp.use) {
       lift.start(skier);
       prevJumpLift = true;
       trails.update(skier.pos, skier.heading, false, 0);
     }
-  } else { acc = 0; lift.update(dt, null, null); }
+  } else { acc = 0; }
+  for (const L of allLifts) if (L !== lift || !L.riding) L.update(dt, null, null);
   if (!tunnel.active) tunnel.update(dt, skier, inp, time); // Wasserfall, Licht ausblenden
   handleEvents();
   runLogic(dt, prevZ);
   updatePrompt();
+  {
+    const on = !!skier.grind && state !== 'menu';
+    balEl.classList.toggle('on', on);
+    if (on) balDot.style.transform = `translateX(${(-skier.balance * 70).toFixed(1)}px)`;
+  }
   if (state !== 'menu' && (frameNo++ & 1) === 0) minimap.draw(skier.pos.x, skier.pos.z, skier.heading);
   if (state !== 'menu' && !tunnel.active && (skier.pos.z > Z_MAX - 15 || skier.pos.x < X_MIN + 10 || skier.pos.x > X_MAX - 10)) {
     if (!ev && skier.pos.z > Z_MAX - 15) { placeAtStart(); skier.speed = 0; note('Zurück am Start'); }
@@ -1011,6 +1084,12 @@ function tick(dt: number, render: boolean) {
   if (state === 'run' && !lift.riding && !tunnel.active) checkNpcs();
   // Stollen liegt unter der Erde: nur zeichnen, wenn man drin ist oder nah an einem Eingang (spart ~120 Draw Calls)
   if ((frameNo & 7) === 0) tunnel.group.visible = tunnel.active || tunnelHoles.some((h) => h.distanceToSquared(camera.position) < 140 * 140);
+  terrain.update(camera.position, 1);
+  forest.update(camera.position);
+  // ferne Baum- und Felskacheln ganz weglassen (die grosse Karte hat über 15'000 Bäume)
+  if ((frameNo & 7) === 4) {
+    updateTiles(tileGroups[1], camera.position, 0, isTouch ? 350 : 500);
+  }
   if ((frameNo & 7) === 0) for (const h of treeHulls) {
     const bs = (h.parent as THREE.InstancedMesh).boundingSphere;
     h.visible = !!bs && bs.center.distanceTo(camera.position) - bs.radius < 240;
@@ -1062,7 +1141,7 @@ init().catch((e) => { console.error(e); showFatal(`Fehler beim Start: ${e?.messa
 
 // für automatisierte Tests
 (window as unknown as { __pl: unknown }).__pl = {
-  skier, profile, controls,
+  skier, profile, controls, rails, pistes, travelTo, terrain: () => terrain, ground: groundHeight,
   get keys() { return controls.keys; },
   get tunnel() { return tunnel; },
   get lift() { return lift; },

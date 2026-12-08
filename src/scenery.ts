@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   X_MIN, X_MAX, Z_MIN, Z_MAX, PISTE_HALF, FINISH_Z,
-  baseHeight, groundHeight, pathX, path2X, sep2, pathYaw, kickers, kickerHeight, gates, trees, rocks, rng,
+  baseHeight, groundHeight, pathX, pistes, nearestPiste, pathYaw, kickers, kickerHeight, gates, trees, rocks, rng,
 } from './world';
 
 export const PALETTE = {
@@ -212,13 +212,12 @@ export function makeMarkers() {
   const g = mergeGeometries([colorize(geo.toNonIndexed(), () => new THREE.Color(PALETTE.accent)), colorize(tip.toNonIndexed(), () => new THREE.Color(0x1a1f2b))]);
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 });
   const pts: THREE.Vector3[] = [];
-  for (const px of [pathX, path2X]) {
-    for (let z = -40; z < FINISH_Z + 60; z += 22) {
+  for (const p of pistes) {
+    for (let z = Math.max(-40, p.z0 + 10); z < Math.min(FINISH_Z + 60, p.z1 - 20); z += 22) {
       for (const side of [-1, 1]) {
-        const x = px(z) + side * (PISTE_HALF + 2.5);
-        // keine Stangen mitten in der anderen Piste (Abzweigung, Zusammenfluss)
-        if (Math.abs(x - pathX(z)) < PISTE_HALF + 1 || Math.abs(x - path2X(z)) < PISTE_HALF + 1) continue;
-        if (px === path2X && sep2(z) < 20) continue;
+        const x = p.x(z) + side * (p.half + 2.5);
+        // keine Stangen mitten in einer anderen Piste (Abzweigung, Zusammenfluss)
+        if (nearestPiste(x, z).edge < 1) continue;
         pts.push(new THREE.Vector3(x, baseHeight(x, z), z));
       }
     }
@@ -340,11 +339,11 @@ function bannerTexture(text: string, sub: string, bg: string) {
   return t;
 }
 
-export function makeArch(z: number, text: string, sub: string, bg: string) {
+export function makeArch(z: number, text: string, sub: string, bg: string, px: (z: number) => number = pathX, halfW = PISTE_HALF) {
   const g = new THREE.Group();
-  const x0 = pathX(z);
-  const yaw = pathYaw(z);
-  const half = PISTE_HALF * 0.55;
+  const x0 = px(z);
+  const yaw = px === pathX ? pathYaw(z) : Math.atan2(px(z + 0.5) - px(z - 0.5), 1);
+  const half = halfW * 0.55;
   const postGeo = new THREE.BoxGeometry(0.5, 6, 0.5).translate(0, 3, 0);
   const postMat = new THREE.MeshStandardMaterial({ color: 0x2a3d6b, roughness: 0.6 });
   const ys: number[] = [];

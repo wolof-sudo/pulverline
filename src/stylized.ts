@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { gradientMap, softGradient } from './toon';
 import { addFogUniforms, fogUniforms } from './aerial';
-import { X_MIN, X_MAX, Z_MIN, Z_MAX, PISTE_HALF, SEP_MAX, baseHeight, pathX, path2X, sep2, trees, rocks, rng } from './world';
+import { X_MIN, X_MAX, Z_MIN, Z_MAX, baseHeight, pistes, nearestPiste, trees, rocks, rng } from './world';
 
 export const SUN_DIR = new THREE.Vector3(-0.42, 0.72, 0.55).normalize(); // wird vom Tageslauf laufend gesetzt
 export const SKY = { top: new THREE.Color(0x2b86f0), horizon: new THREE.Color(0xbfe4ff), fog: new THREE.Color(0xcfe6fa) };
@@ -170,12 +170,11 @@ function makeCloudGeometry() {
 /** Kleine Laternen an den Pistenrändern, leuchten nachts. */
 export function makeLamps() {
   const pts: THREE.Vector3[] = [];
-  for (const px of [pathX, path2X]) {
-    for (let z = -30; z < Z_MAX - 40; z += 44) {
+  for (const p of pistes) {
+    for (let z = Math.max(-30, p.z0 + 20); z < Math.min(Z_MAX - 40, p.z1 - 30); z += 44) {
       for (const side of [-1, 1]) {
-        const x = px(z) + side * (PISTE_HALF + 3.5);
-        if (Math.abs(x - pathX(z)) < PISTE_HALF + 1 || Math.abs(x - path2X(z)) < PISTE_HALF + 1) continue;
-        if (px === path2X && sep2(z) < 20) continue;
+        const x = p.x(z) + side * (p.half + 3.5);
+        if (nearestPiste(x, z).edge < 1) continue; // nicht in einer anderen Piste (Abzweigung, Zusammenfluss)
         pts.push(new THREE.Vector3(x, baseHeight(x, z), z));
       }
     }
@@ -196,16 +195,41 @@ export function makeLamps() {
 /** Material mit Vertex-Farben und Flat Shading; schneidet Löcher für die Stollen-Mündungen aus. */
 function glc(c: THREE.Color) { return `vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)})`; }
 
+/** Pistenkarte als Textur (2 m pro Pixel): seitlicher Abstand zur Pistenmitte und Abstand zum Rand. */
+function pisteMap() {
+  const RES = 2;
+  const w = Math.ceil((X_MAX - X_MIN) / RES) + 1, h = Math.ceil((Z_MAX - Z_MIN) / RES) + 1;
+  const data = new Uint16Array(w * h * 2);
+  const toH = THREE.DataUtils.toHalfFloat;
+  for (let j = 0; j < h; j++) {
+    const z = Z_MIN + j * RES;
+    for (let i = 0; i < w; i++) {
+      const n = nearestPiste(X_MIN + i * RES, z);
+      const k = (j * w + i) * 2;
+      data[k] = toH(Math.max(-400, Math.min(400, n.across)));
+      data[k + 1] = toH(Math.min(400, n.edge));
+    }
+  }
+  const tex = new THREE.DataTexture(data, w, h, THREE.RGFormat, THREE.HalfFloatType);
+  tex.magFilter = tex.minFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  // Texel-Mitten liegen auf den Abtastpunkten
+  const rect = new THREE.Vector4(X_MIN - RES / 2, Z_MIN - RES / 2, 1 / (w * RES), 1 / (h * RES));
+  return { uPiste: { value: tex }, uPisteRect: { value: rect } } as Record<string, { value: any }>;
+}
+
 /**
  * Gelände-Material. paint=true: Farben (Piste, Tiefschnee, Fels) werden pro Pixel im Shader
  * gemalt, mit geglätteten Kanten. Vorher kamen sie pro Dreieck und ergaben Treppenstufen.
  */
 export function terrainMaterial(paint = false, shared?: THREE.Material) {
   const mat = new THREE.MeshToonMaterial({ vertexColors: !paint, gradientMap: softGradient });
-  const uniforms = (shared?.userData.uniforms as Record<string, { value: THREE.Vector4 }>) ?? {
+  const uniforms = (shared?.userData.uniforms as Record<string, { value: any }>) ?? {
     uHole: { value: new THREE.Vector4(0, -9999, 0, 0) },
     uHole2: { value: new THREE.Vector4(0, -9999, 0, 0) },
     uHole3: { value: new THREE.Vector4(0, -9999, 0, 0) },
+    ...pisteMap(),
   };
   mat.userData.uniforms = uniforms;
   mat.customProgramCacheKey = () => (paint ? 'terrain-paint' : 'terrain-faces');
@@ -221,9 +245,7 @@ export function terrainMaterial(paint = false, shared?: THREE.Material) {
         float gSnow = 0.0;
         float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
         float aastep(float t, float v) { float w = max(fwidth(v) * 0.8, 1e-4); return smoothstep(t - w, t + w, v); }
-        float pathXg(float z) { return 34.0 * sin(z * 0.0062 + 0.4) + 17.0 * sin(z * 0.0151 + 1.3) - 25.0; }
-        float sm01(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
-        float path2g(float z) { float s = ${SEP_MAX.toFixed(1)} * sm01(20.0, 330.0, z) * (1.0 - sm01(1290.0, 1560.0, z)); return pathXg(z) + s + 16.0 * sin(z * 0.011 + 2.0) * (s / ${SEP_MAX.toFixed(1)}); }`)
+        uniform sampler2D uPiste; uniform vec4 uPisteRect;`)
       .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
         if (distance(vWPos, uHole.xyz) < uHole.w || distance(vWPos, uHole2.xyz) < uHole2.w || distance(vWPos, uHole3.xyz) < uHole3.w) discard;`);
     if (paint) {
@@ -239,13 +261,13 @@ export function terrainMaterial(paint = false, shared?: THREE.Material) {
           rockCol *= 0.93 + 0.08 * aastep(0.45, strata);
           // Schnee bleibt auf flacheren Felsbändern liegen (nur ein schmaler Saum)
           rockCol = mix(rockCol, vec3(0.86, 0.9, 0.97), aastep(0.585, ny + 0.03 * blob) * aastep(0.8, strata) * 0.8);
-          float d1 = x - pathXg(z), d2 = x - path2g(z);
-          float dmin = min(abs(d1), abs(d2));
-          float edge = dmin - ${PISTE_HALF.toFixed(1)};
+          // Pistenkarte: r = seitlicher Abstand zur Mitte der nächsten Piste, g = Abstand zu ihrem Rand
+          vec2 pv = texture2D(uPiste, (vWPos.xz - uPisteRect.xy) * uPisteRect.zw).rg;
+          float edge = pv.g;
           float piste = 1.0 - aastep(0.0, edge);
           vec3 pisteCol = mix(${glc(C.piste2)}, ${glc(C.piste)}, aastep(0.0, sin(z * 3.14159265 / 9.0)));
           // Pistenraupen-Rillen entlang der Falllinie; blenden in der Ferne aus (kein Flimmern)
-          float across = abs(d1) < abs(d2) ? d1 : d2;
+          float across = pv.r;
           float fw = fwidth(across);
           float cord = smoothstep(0.35, 0.0, fw) * (0.5 + 0.5 * sin(across * 6.2831853 / 1.3));
           pisteCol *= 1.0 - 0.045 * cord;
@@ -322,21 +344,97 @@ function finalize(g: THREE.BufferGeometry) {
   return m;
 }
 
-export function makeTerrain(mat: THREE.Material, step = 3.5) {
-  const nx = Math.round((X_MAX - X_MIN) / step), nz = Math.round((Z_MAX - Z_MIN) / step);
-  let geo: THREE.BufferGeometry = new THREE.PlaneGeometry(X_MAX - X_MIN, Z_MAX - Z_MIN, nx, nz);
-  geo.rotateX(-Math.PI / 2);
-  const pos = geo.attributes.position as THREE.BufferAttribute;
-  const cx = (X_MIN + X_MAX) / 2, cz = (Z_MIN + Z_MAX) / 2;
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i) + cx, z = pos.getZ(i) + cz;
-    pos.setXYZ(i, x, baseHeight(x, z), z);
+/**
+ * Gelände in Kacheln mit zwei Detailstufen. Grob gibt es alles sofort, fein wird nur rund um die Kamera
+ * gebaut (eine Kachel pro Bild, nächste zuerst). Schürzen am Kachelrand verdecken Spalten zwischen den Stufen.
+ */
+export class Terrain {
+  group = new THREE.Group();
+  private chunks: { cx: number; cz: number; coarse: THREE.Mesh; far: THREE.Mesh; fine: THREE.Mesh | null }[] = [];
+  static SIZE = 240;
+  constructor(private mat: THREE.Material, private step = 3.5, private fineR = 560) {
+    const S = Terrain.SIZE;
+    for (let z = Z_MIN; z < Z_MAX; z += S) for (let x = X_MIN; x < X_MAX; x += S) {
+      const coarse = this.build(x, z, Math.min(S, X_MAX - x), Math.min(S, Z_MAX - z), step * 3);
+      const far = this.build(x, z, Math.min(S, X_MAX - x), Math.min(S, Z_MAX - z), step * 7);
+      this.group.add(coarse, far);
+      this.chunks.push({ cx: x, cz: z, coarse, far, fine: null });
+    }
   }
-  geo.deleteAttribute('uv');
-  geo.computeVertexNormals();
-  const mesh = new THREE.Mesh(geo, mat);
-  mesh.receiveShadow = true;
-  return mesh;
+  private build(x0: number, z0: number, w: number, d: number, step: number) {
+    const nx = Math.max(1, Math.round(w / step)), nz = Math.max(1, Math.round(d / step));
+    const sx = w / nx, sz = d / nz;
+    // Höhen mit einem Rand von einer Zelle: daraus die Normalen, nahtlos über Kachelgrenzen
+    const W = nx + 3, H = nz + 3;
+    const hs = new Float32Array(W * H);
+    for (let j = 0; j < H; j++) { const z = z0 + (j - 1) * sz; for (let i = 0; i < W; i++) hs[j * W + i] = baseHeight(x0 + (i - 1) * sx, z); }
+    const vx = nx + 1, vz = nz + 1, border = 2 * (nx + nz);
+    const pos = new Float32Array((vx * vz + border) * 3), nor = new Float32Array((vx * vz + border) * 3);
+    const n = new THREE.Vector3();
+    const setN = (i: number, j: number, o: number) => {
+      const c = (j + 1) * W + (i + 1);
+      n.set(-(hs[c + 1] - hs[c - 1]) / (2 * sx), 1, -(hs[c + W] - hs[c - W]) / (2 * sz)).normalize();
+      nor[o] = n.x; nor[o + 1] = n.y; nor[o + 2] = n.z;
+    };
+    for (let j = 0; j < vz; j++) for (let i = 0; i < vx; i++) {
+      const o = (j * vx + i) * 3;
+      pos[o] = x0 + i * sx; pos[o + 1] = hs[(j + 1) * W + i + 1]; pos[o + 2] = z0 + j * sz;
+      setN(i, j, o);
+    }
+    const idx: number[] = [];
+    for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+      const a = j * vx + i, b = a + 1, c = a + vx, e = c + 1;
+      idx.push(a, c, b, b, c, e);
+    }
+    // Schürze: Randpunkte ringsum, 3 Zellen tief nach unten gezogen
+    const ring: [number, number][] = [];
+    for (let i = 0; i < nx; i++) ring.push([i, 0]);
+    for (let j = 0; j < nz; j++) ring.push([nx, j]);
+    for (let i = nx; i > 0; i--) ring.push([i, nz]);
+    for (let j = nz; j > 0; j--) ring.push([0, j]);
+    const drop = step * 1.5;
+    ring.forEach(([i, j], k) => {
+      const v = vx * vz + k, o = v * 3, src = (j * vx + i) * 3;
+      pos[o] = pos[src]; pos[o + 1] = pos[src + 1] - drop; pos[o + 2] = pos[src + 2];
+      nor[o] = nor[src]; nor[o + 1] = nor[src + 1]; nor[o + 2] = nor[src + 2];
+    });
+    for (let k = 0; k < ring.length; k++) {
+      const [i, j] = ring[k], [i2, j2] = ring[(k + 1) % ring.length];
+      const a = j * vx + i, b = j2 * vx + i2, a2 = vx * vz + k, b2 = vx * vz + ((k + 1) % ring.length);
+      idx.push(a, b, a2, b, b2, a2, a, a2, b, b, a2, b2); // beidseitig, Richtung egal
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    geo.setIndex(idx);
+    geo.computeBoundingSphere();
+    const m = new THREE.Mesh(geo, this.mat);
+    m.receiveShadow = true;
+    m.userData.noOutline = true;
+    return m;
+  }
+  /** Feine Kacheln nachladen und Stufen umschalten. budget = wie viele Kacheln dieses Bild gebaut werden dürfen. */
+  update(cam: THREE.Vector3, budget = 1): boolean {
+    const S = Terrain.SIZE, R = this.fineR;
+    let want: (typeof this.chunks)[number] | null = null, wantD = Infinity;
+    for (const c of this.chunks) {
+      const dx = Math.max(0, c.cx - cam.x, cam.x - (c.cx + S)), dz = Math.max(0, c.cz - cam.z, cam.z - (c.cz + S));
+      const d = Math.hypot(dx, dz);
+      const near = d < R;
+      if (near && !c.fine && d < wantD) { want = c; wantD = d; }
+      if (c.fine) c.fine.visible = d < R + 60;
+      const mid = !(c.fine && c.fine.visible);
+      c.coarse.visible = mid && d < R * 2;
+      c.far.visible = mid && !c.coarse.visible;
+    }
+    if (want && budget > 0) {
+      want.fine = this.build(want.cx, want.cz, Math.min(S, X_MAX - want.cx), Math.min(S, Z_MAX - want.cz), this.step);
+      this.group.add(want.fine);
+      want.fine.visible = false;
+      return this.update(cam, budget - 1);
+    }
+    return !!want;
+  }
 }
 
 // ---------- Fern-Berge ----------
@@ -408,40 +506,109 @@ function treeGeometry(R: () => number) {
   }
   return mergeGeometries(parts.map((g) => { g.deleteAttribute('uv'); g.deleteAttribute('normal'); return g; }))!;
 }
-export function makeTrees(density = 1) {
-  const R = rng(17);
-  const group = new THREE.Group();
-  const mat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap });
-  const variants = 3;
-  const geos = Array.from({ length: variants }, () => finalize(treeGeometry(R)));
-  const use = trees.filter((_, i) => i % Math.max(1, Math.round(1 / density)) === 0);
-  // In Kacheln von 320 m aufteilen: so fallen Bäume ausserhalb des Blickfelds und des Schattenbereichs
-  // ganz weg (vorher wurden alle 3600 Bäume in jedem Bild und nochmals für die Schatten gezeichnet).
-  const CH = 320;
-  const buckets = new Map<string, typeof trees>();
-  use.forEach((t, i) => {
-    const k = `${Math.floor(t.x / CH)},${Math.floor(t.z / CH)},${i % variants}`;
-    let a = buckets.get(k); if (!a) buckets.set(k, (a = [])); a.push(t);
-  });
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-  const tint = new THREE.Color();
-  for (const [k, list] of buckets) {
-    const vi = +k.split(',')[2];
-    const mesh = new THREE.InstancedMesh(geos[vi], mat, list.length);
-    list.forEach((t, i) => {
+/**
+ * Wald: weit weg einfache Kegel in Kacheln (eine Draw-Call pro Kachel), nah um die Kamera
+ * volle Bäume. Die nahen werden neu einsortiert, sobald sich die Kamera ein Stück bewegt hat.
+ */
+export class Forest {
+  group = new THREE.Group();
+  private tiles: { mesh: THREE.InstancedMesh; ids: number[]; cx: number; cz: number }[] = [];
+  private near: THREE.InstancedMesh[] = [];
+  private mid: THREE.InstancedMesh;
+  private list: typeof trees;
+  private mats: THREE.Matrix4[] = [];
+  private cols: THREE.Color[] = [];
+  private variant: number[] = [];
+  private last = new THREE.Vector3(1e9, 0, 0);
+  static TILE = 400;
+  constructor(density = 1, private nearR = 220, private cullR = 1000) {
+    const R = rng(17);
+    const mat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap });
+    const variants = 3;
+    const geos = Array.from({ length: variants }, () => finalize(treeGeometry(R)));
+    let farGeo: THREE.BufferGeometry = new THREE.ConeGeometry(1.7, 6.8, 6, 1).translate(0, 4.3, 0).toNonIndexed();
+    farGeo.deleteAttribute('uv');
+    colorFaces(farGeo, (_x, cy, _z, ny, o) => o.copy(ny < 0 ? C.tree : cy > 5.6 ? C.powder : C.tree));
+    farGeo = finalize(farGeo);
+    this.list = trees.filter((_, i) => i % Math.max(1, Math.round(1 / density)) === 0);
+    const q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+    this.list.forEach((t, i) => {
       q.setFromAxisAngle(up, R() * Math.PI * 2);
-      const sc = t.s * 0.95;
-      m.compose(p.set(t.x, t.y - 0.3, t.z), q, s.set(sc, sc * (0.9 + R() * 0.35), sc));
-      mesh.setMatrixAt(i, m);
+      const k = t.s * 0.95;
+      this.mats.push(new THREE.Matrix4().compose(p.set(t.x, t.y - 0.3, t.z), q, sc.set(k, k * (0.9 + R() * 0.35), k)));
       // jeder Baum etwas anders: Grünton und Helligkeit leicht verschoben
-      tint.setRGB(1, 1, 1).offsetHSL((R() - 0.5) * 0.05, (R() - 0.5) * 0.12, (R() - 0.55) * 0.12);
-      mesh.setColorAt(i, tint);
+      this.cols.push(new THREE.Color(1, 1, 1).offsetHSL((R() - 0.5) * 0.05, (R() - 0.5) * 0.12, (R() - 0.55) * 0.12));
+      this.variant.push(i % variants);
     });
-    mesh.computeBoundingSphere();
-    mesh.castShadow = true; mesh.receiveShadow = true;
-    group.add(mesh);
+    const T = Forest.TILE, buckets = new Map<string, number[]>();
+    this.list.forEach((t, i) => { const k = `${Math.floor(t.x / T)},${Math.floor(t.z / T)}`; let a = buckets.get(k); if (!a) buckets.set(k, (a = [])); a.push(i); });
+    for (const [k, ids] of buckets) {
+      const m = new THREE.InstancedMesh(farGeo, mat, ids.length);
+      ids.forEach((id, j) => { m.setMatrixAt(j, this.mats[id]); m.setColorAt(j, this.cols[id]); });
+      m.computeBoundingSphere();
+      m.userData.noOutline = true;
+      const [cx, cz] = k.split(',').map(Number);
+      this.tiles.push({ mesh: m, ids, cx: cx * T, cz: cz * T });
+      this.group.add(m);
+    }
+    // nahe Bäume (pro Form ein Mesh) und Kegel für den Rest der nahen Kacheln
+    const cap = Math.max(...this.tiles.map((t) => t.ids.length)) * 6;
+    for (const g of geos) {
+      const m = new THREE.InstancedMesh(g, mat, cap);
+      m.count = 0; m.castShadow = true; m.receiveShadow = true;
+      m.setColorAt(0, this.cols[0] ?? new THREE.Color());
+      this.near.push(m); this.group.add(m);
+    }
+    this.mid = new THREE.InstancedMesh(farGeo, mat, cap);
+    this.mid.count = 0; this.mid.userData.noOutline = true;
+    this.mid.setColorAt(0, new THREE.Color());
+    this.group.add(this.mid);
   }
-  return group;
+  update(cam: THREE.Vector3, force = false) {
+    const T = Forest.TILE, reach = this.nearR + 40;
+    const moved = force || this.last.distanceToSquared(cam) > 25 * 25;
+    if (moved) this.last.copy(cam);
+    let nMid = 0;
+    const n = [0, 0, 0];
+    for (const t of this.tiles) {
+      const dx = Math.max(0, t.cx - cam.x, cam.x - (t.cx + T)), dz = Math.max(0, t.cz - cam.z, cam.z - (t.cz + T));
+      const d = Math.hypot(dx, dz);
+      const isNear = d < reach;
+      t.mesh.visible = !isNear && d < this.cullR;
+      if (!isNear || !moved) continue;
+      for (const id of t.ids) {
+        const e = this.mats[id].elements;
+        const dd = Math.hypot(e[12] - cam.x, e[14] - cam.z);
+        if (dd < reach) {
+          const v = this.variant[id], m = this.near[v];
+          m.setMatrixAt(n[v], this.mats[id]); m.setColorAt(n[v], this.cols[id]); n[v]++;
+        } else { this.mid.setMatrixAt(nMid, this.mats[id]); this.mid.setColorAt(nMid, this.cols[id]); nMid++; }
+      }
+    }
+    if (!moved) return;
+    const fix = (m: THREE.InstancedMesh, c: number) => {
+      m.count = c;
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+      m.computeBoundingSphere();
+      for (const h of m.children) { const hi = h as THREE.InstancedMesh; hi.count = c; hi.boundingSphere = m.boundingSphere; }
+    };
+    this.near.forEach((m, v) => fix(m, n[v]));
+    fix(this.mid, nMid);
+  }
+}
+
+/** Baum- und Felskacheln: nah volle Form, weiter weg der einfache Kegel, ganz weit weg nichts. */
+export function updateTiles(group: THREE.Object3D, cam: THREE.Vector3, lod: number, cull: number) {
+  for (const c of group.children) {
+    const m = c as THREE.InstancedMesh;
+    if (!m.isInstancedMesh || (m.userData.noOutline && !m.userData.rock)) continue; // ferne Kegel schaltet ihr Partner
+    const bs = m.boundingSphere;
+    const d = bs ? bs.center.distanceTo(cam) - bs.radius : 0;
+    const far = m.userData.far as THREE.InstancedMesh | undefined;
+    if (far) { m.visible = d < lod; far.visible = d >= lod && d < cull; }
+    else m.visible = d < cull;
+  }
 }
 
 // ---------- Felsen ----------
@@ -455,17 +622,25 @@ export function makeRocks() {
   colorFaces(geo, (x, _y, z, ny, o) => o.copy(ny > 0.75 ? C.powder : hash(x, z) > 0.5 ? C.rock : C.rock2));
   geo = finalize(geo);
   const mat = new THREE.MeshToonMaterial({ vertexColors: true, gradientMap });
-  const mesh = new THREE.InstancedMesh(geo, mat, rocks.length);
+  // wie die Bäume in Kacheln, damit ferne Felsen wegfallen
+  const CH = 320, buckets = new Map<string, typeof rocks>();
+  for (const r of rocks) { const k = `${Math.floor(r.x / CH)},${Math.floor(r.z / CH)}`; let a = buckets.get(k); if (!a) buckets.set(k, (a = [])); a.push(r); }
+  const group = new THREE.Group();
   const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), pp = new THREE.Vector3(), e = new THREE.Euler();
   const tint = new THREE.Color(), warm = new THREE.Color(0xf2e2d4);
-  rocks.forEach((r, i) => {
-    q.setFromEuler(e.set(r.ry * 0.2, r.ry, r.ry * 0.3));
-    m.compose(pp.set(r.x, r.y, r.z), q, s.set(r.s * 1.3, r.s * 0.9, r.s * 1.1));
-    mesh.setMatrixAt(i, m);
-    const h = hash(r.x * 0.37, r.z * 0.37);
-    tint.setRGB(1, 1, 1).multiplyScalar(0.86 + h * 0.2).lerp(warm, (hash(r.z, r.x) - 0.5) * 0.5 + 0.2);
-    mesh.setColorAt(i, tint);
-  });
-  mesh.castShadow = true; mesh.receiveShadow = true;
-  return mesh;
+  for (const list of buckets.values()) {
+    const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+    list.forEach((r, i) => {
+      q.setFromEuler(e.set(r.ry * 0.2, r.ry, r.ry * 0.3));
+      m.compose(pp.set(r.x, r.y, r.z), q, s.set(r.s * 1.3, r.s * 0.9, r.s * 1.1));
+      mesh.setMatrixAt(i, m);
+      const h = hash(r.x * 0.37, r.z * 0.37);
+      tint.setRGB(1, 1, 1).multiplyScalar(0.86 + h * 0.2).lerp(warm, (hash(r.z, r.x) - 0.5) * 0.5 + 0.2);
+      mesh.setColorAt(i, tint);
+    });
+    mesh.computeBoundingSphere();
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  return group;
 }
