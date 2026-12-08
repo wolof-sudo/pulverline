@@ -1,6 +1,7 @@
 // Fahrerfigur: Gelenke mit einfacher 2-Knochen-IK (Hüfte-Knie-Fuss, Schulter-Ellbogen-Hand).
 // Ursprung = zwischen den Füssen, Blick nach +z. Ski- und Snowboard-Haltung.
 import * as THREE from 'three';
+import type { GrabKind } from './skier';
 import { gradientMap } from './toon';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
@@ -281,7 +282,7 @@ export class RiderModel {
     shL: v(), shR: v(), elL: v(), elR: v(), hdL: v(), hdR: v() };
 
   /** crouch 0..1, grab 0..1, squash (Landung) 0..1, crashT > 0 = Sturz */
-  pose(crouch: number, grab: number, squash: number, crashT: number, t: number, steer: number) {
+  pose(crouch: number, grab: number, squash: number, crashT: number, t: number, steer: number, kind: GrabKind = 'safety', press = 0) {
     const P = this.P;
     const c = Math.min(1, crouch + squash * 0.6 + grab * 0.5);
     const board = this.isBoard;
@@ -297,7 +298,7 @@ export class RiderModel {
 
     // Becken und Oberkörper
     const pelvisY = (board ? 0.9 : 0.93) - c * 0.36;
-    B(-steer * 0.06, pelvisY, -0.06 - c * 0.13, P.pelvis);
+    B(-steer * 0.06, pelvisY - Math.abs(press) * 0.05, -0.06 - c * 0.13 + press * 0.16, P.pelvis);
     const pitch = (board ? 0.25 : 0.22) + c * (board ? 0.45 : 0.7) - grab * 0.1;
     const spineDir = B(-steer * 0.08, Math.cos(pitch), Math.sin(pitch), v()).normalize();
     P.neck.copy(P.pelvis).addScaledVector(spineDir, SPINE);
@@ -352,9 +353,17 @@ export class RiderModel {
       P.hdR.lerpVectors(nR, tR, k);
     }
     if (grab > 0) {
-      // rechte Hand greift die Ski-/Board-Kante neben dem Fuss
-      const g = board ? v().set(0.17, 0.08, 0.02) : v().set(0.2, 0.08, 0.12);
-      P.hdR.lerp(g, Math.min(1, grab));
+      // Grab: Hände an Ski/Board, je nach Trick an einer anderen Stelle (Körper-Rahmen: x rechts, z vorne)
+      const k = Math.min(1, grab);
+      const R: Record<GrabKind, [number, number, number] | null> = {
+        safety: [0.2, 0.08, 0.12], mute: null, japan: [-0.06, 0.12, -0.08], nose: [0.12, 0.12, 0.62], tail: [0.17, 0.14, -0.46], truck: [0.2, 0.08, 0.1],
+      };
+      const L: Record<GrabKind, [number, number, number] | null> = {
+        safety: null, mute: [0.14, 0.1, 0.3], japan: null, nose: null, tail: null, truck: [-0.2, 0.08, 0.1],
+      };
+      const r = R[kind], l = L[kind];
+      if (r) P.hdR.lerp(board ? v().set(0.17, 0.08, r[2] * 0.6 + 0.02) : B(r[0], r[1], r[2], v()), k);
+      if (l) P.hdL.lerp(board ? v().set(-0.05, 0.08, l[2] * 0.6) : B(l[0], l[1], l[2], v()), k);
     }
     const elbowPole = v().copy(fwd).multiplyScalar(-0.6).add(v().set(0, -1, 0));
     const hL = P.hdL.clone(), hR = P.hdR.clone();

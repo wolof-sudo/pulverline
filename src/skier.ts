@@ -11,15 +11,19 @@ export interface Input {
   shift: boolean;     // Boden: Boost · Luft: Grab
   flip: number;       // eigene Flip-Tasten: +1 Frontflip, -1 Backflip (nur in der Luft)
   use: boolean;       // E: Sesselbahn einsteigen
+  grab: GrabKind | null; // eigene Grab-Taste (Luft) · nose/tail am Boden = Press
 }
-export const emptyInput = (): Input => ({ steer: 0, up: false, down: false, jump: false, shift: false, flip: 0, use: false });
+export type GrabKind = 'safety' | 'mute' | 'japan' | 'nose' | 'tail' | 'truck';
+export const emptyInput = (): Input => ({ steer: 0, up: false, down: false, jump: false, shift: false, flip: 0, use: false, grab: null });
+export interface GrabHold { kind: GrabKind; time: number; }
 
 export type SkierEvent =
   | { type: 'takeoff'; speed: number }
-  | { type: 'land'; spin: number; flips: number; flipDir: number; grab: number; air: number; quality: number; switchLand: boolean; impact: number; sketchy?: boolean }
+  | { type: 'land'; spin: number; flips: number; flipDir: number; grab: number; grabs: GrabHold[]; air: number; quality: number; switchLand: boolean; impact: number; sketchy?: boolean }
+  | { type: 'press'; dir: 1 | -1; time: number; spin: number }
   | { type: 'crash'; reason: 'landing' | 'tree' }
   | { type: 'bump' }
-  | { type: 'grind'; kind: 'rail' | 'box'; time: number; side: boolean; balance: number; bail: boolean };
+  | { type: 'grind'; kind: 'rail' | 'box'; time: number; side: boolean; balance: number; bail: boolean; grab: GrabHold | null; press: number; pressDir: number };
 
 export const TUNING = {
   g: 9.81,
@@ -58,6 +62,15 @@ export class Skier {
   airYaw = 0; airYawVel = 0;
   airPitch = 0; airPitchVel = 0;
   airTime = 0; grabTime = 0;
+  grabs: GrabHold[] = [];      // Grabs dieses Sprungs in Reihenfolge
+  curGrab: GrabKind | null = null;
+  // Press/Butter am Boden: 1 = Nose, -1 = Tail
+  press = 0; pressT = 0; pressSm = 0; butterYaw = 0;
+  private trickJump = false;
+  // Flip-Hilfe: jeder Druck auf eine Flip-Taste bestellt genau einen ganzen Flip, der sicher fertig dreht
+  pitchTarget = 0;
+  private prevFlipIn = 0;
+  private landEta = 1; private etaT = 0;   // Sprung-Taste in der Luft neu gedrückt = Truck Driver
   flipLock = false;
   spinLock = false;
   // Zustand / Anzeige
@@ -77,7 +90,7 @@ export class Skier {
   /** true = Bewegung wird von aussen gesteuert (Stollen) */
   external = false;
   // Grind (Rail/Box): Position entlang, Balance -1..1 (bei ±1 fällt man runter)
-  grind: { r: Rail; s: number; v: number; side: boolean; t: number; worst: number } | null = null;
+  grind: { r: Rail; s: number; v: number; side: boolean; t: number; worst: number; grabs: Map<GrabKind, number>; press: number; pdir: number } | null = null;
   balance = 0;
   private balDrift = 0;
   private grindCool = 0;
@@ -96,6 +109,14 @@ export class Skier {
     this.onGround = true; this.crashT = 0; this.airYaw = 0; this.airPitch = 0;
     this.airYawVel = 0; this.airPitchVel = 0; this.charge = 0; this.tuck = 0; this.prevJump = false;
     this.grind = null; this.balance = 0;
+    this.press = 0; this.pressT = 0; this.butterYaw = 0; this.grabs = []; this.curGrab = null;
+  }
+
+  /** Welcher Grab gerade gehalten wird: eigene Taste, Sprung in der Luft (Truck Driver) oder Shift (Safety). */
+  private grabOf(inp: Input): GrabKind | null {
+    if (inp.grab) return inp.grab;
+    if (this.trickJump && inp.jump) return 'truck';
+    return inp.shift ? 'safety' : null;
   }
 
   get crashed() { return this.crashT > 0; }
@@ -110,6 +131,31 @@ export class Skier {
     this.speed = this.vel.length();
     this.steerSm += (inp.steer - this.steerSm) * Math.min(1, dt * 8);
     this.landSquash = Math.max(0, this.landSquash - dt * 3);
+    // Press-Neigung und Butter-Drehung weich nachführen; losgelassen dreht der Butter in die nächste ganze Runde
+    this.pressSm += (this.press - this.pressSm) * Math.min(1, dt * 10);
+    if (!this.press && this.butterYaw) {
+      const tgt = Math.round(this.butterYaw / (Math.PI * 2)) * Math.PI * 2;
+      this.butterYaw += (tgt - this.butterYaw) * Math.min(1, dt * 9);
+      if (Math.abs(tgt - this.butterYaw) < 0.01) this.butterYaw = 0;
+    }
+  }
+
+  /** Nose-/Tail-Press am Boden, mit Lenken wird daraus ein Butter (Drehung auf dem Schnee). */
+  private pressing(dt: number, inp: Input) {
+    const want = this.crashT > 0 || this.speed < 3 ? 0 : inp.grab === 'nose' ? 1 : inp.grab === 'tail' ? -1 : 0;
+    if (want && want === this.press) {
+      this.pressT += dt;
+      if (inp.steer) this.butterYaw -= inp.steer * 5.5 * dt;
+    } else {
+      this.endPress();
+      if (want) { this.press = want; this.pressT = 0; this.butterYaw = 0; }
+    }
+  }
+  private endPress() {
+    if (!this.press) return;
+    const spin = Math.round(Math.abs(this.butterYaw) / Math.PI - 0.15) * 180;
+    if (this.pressT >= 0.5 || spin >= 180) this.events.push({ type: 'press', dir: this.press as 1 | -1, time: this.pressT, spin: Math.max(0, spin) });
+    this.press = 0; this.pressT = 0;
   }
 
   private ground(dt: number, inp: Input) {
@@ -179,6 +225,7 @@ export class Skier {
       this.boost = Math.max(0, this.boost - T.boostDrain * dt);
     }
     this.vel.copy(f).multiplyScalar(vf).addScaledVector(s, vs);
+    this.pressing(dt, inp);
 
     // Lenken
     if (!crashed) {
@@ -231,7 +278,8 @@ export class Skier {
     const rel = Math.abs(wrapPi(skiYaw - r.yaw));
     const side = rel > Math.PI / 4 && rel < Math.PI * 3 / 4;
     const s = hit.t * r.len;
-    this.grind = { r, s, v: Math.max(4, hsp * along), side, t: 0, worst: 0 };
+    this.endPress();
+    this.grind = { r, s, v: Math.max(4, hsp * along), side, t: 0, worst: 0, grabs: new Map(), press: 0, pdir: 0 };
     this.heading = side ? r.yaw + (wrapPi(skiYaw - r.yaw) > 0 ? Math.PI / 2 : -Math.PI / 2) : r.yaw;
     this.airYaw = 0; this.airPitch = 0; this.airYawVel = 0; this.airPitchVel = 0;
     this.onGround = true;
@@ -256,6 +304,11 @@ export class Skier {
     this.balance += (this.balance * 1.6 + this.balDrift * 1.4 + (g.side ? 0.15 : 0) * Math.sign(this.balance || 1)) * dt;
     this.balance -= inp.steer * 2.6 * dt;
     g.worst = Math.max(g.worst, Math.abs(this.balance));
+    // Tricks auf der Rail: Grab halten; auf der Box Nose/Tail-Press
+    const gk = inp.grab ?? (inp.shift ? 'safety' : null);
+    this.curGrab = null; this.press = 0;
+    if (r.kind === 'box' && (gk === 'nose' || gk === 'tail')) { g.press += dt; this.press = gk === 'nose' ? 1 : -1; g.pdir += this.press * dt; }
+    else if (gk) { g.grabs.set(gk, (g.grabs.get(gk) ?? 0) + dt); this.curGrab = gk; }
     this.tuck += (0.5 - this.tuck) * Math.min(1, dt * 6);
     this.steerSm = -this.balance;
     this.pos.lerpVectors(r.a, r.b, Math.min(1, g.s / r.len));
@@ -284,7 +337,10 @@ export class Skier {
     const g = this.grind!;
     this.grind = null;
     this.grindCool = 0.35;
-    this.events.push({ type: 'grind', kind: g.r.kind, time: g.t, side: g.side, balance: 1 - g.worst, bail });
+    let best: GrabHold | null = null;
+    for (const [kind, time] of g.grabs) if (time >= 0.3 && (!best || time > best.time)) best = { kind, time };
+    this.events.push({ type: 'grind', kind: g.r.kind, time: g.t, side: g.side, balance: 1 - g.worst, bail, grab: best, press: g.t > 0 ? g.press / g.t : 0, pressDir: Math.sign(g.pdir) });
+    this.press = 0; this.curGrab = null;
     this.balance = 0;
     this.pos.y += 0.05;
     this.takeoff(inp);
@@ -319,6 +375,10 @@ export class Skier {
     this.onGround = false;
     this.airYaw = 0; this.airPitch = 0; this.airYawVel = 0; this.airPitchVel = 0;
     this.airTime = 0; this.grabTime = 0;
+    this.endPress(); this.butterYaw = 0;
+    this.grabs = []; this.curGrab = null;
+    this.trickJump = false;
+    this.pitchTarget = 0; this.etaT = 0; this.landEta = 1; this.prevFlipIn = inp.flip;
     // Tasten, die beim Absprung schon gedrückt sind, lösen keinen Trick aus (erst neu drücken)
     this.flipLock = inp.up || inp.down;
     this.spinLock = inp.steer !== 0;
@@ -336,14 +396,44 @@ export class Skier {
     if (inp.steer === 0) this.spinLock = false;
     const crashed = this.crashT > 0;
     if (crashed) this.crashT -= dt;
+    this.etaT -= dt;
     const flipIn = crashed ? 0 : inp.flip !== 0 ? inp.flip : this.flipLock ? 0 : (inp.up ? 1 : 0) - (inp.down ? 1 : 0);
     const spinIn = crashed || this.spinLock ? 0 : -inp.steer;
-    this.airYawVel += (spinIn * T.spinRate - this.airYawVel) * Math.min(1, dt * 10);
-    this.airPitchVel += (flipIn * T.flipRate - this.airPitchVel) * Math.min(1, dt * 10);
+    // Flips: Tippen = ein ganzer Flip (nochmal tippen = Double). Tempo so, dass er vor der Landung fertig ist.
+    if (this.etaT <= 0 || (flipIn !== 0 && flipIn !== this.prevFlipIn)) { this.landEta = this.timeToLand(); this.etaT = 0.05; }
+    // nur annehmen, wenn die Zeit bis zur Landung für den ganzen Flip reicht (sonst wäre der Sturz sicher)
+    const left = Math.abs(this.pitchTarget - this.airPitch) + Math.PI * 2;
+    if (flipIn !== 0 && flipIn !== this.prevFlipIn && left / Math.max(0.01, this.landEta - 0.1) <= T.flipRate * 2.2 && left < Math.PI * 5) {
+      const base = Math.round(this.airPitch / (Math.PI * 2)) * Math.PI * 2;
+      this.pitchTarget = (Math.sign(this.pitchTarget - this.airPitch) === flipIn ? this.pitchTarget : base) + flipIn * Math.PI * 2;
+    }
+    this.prevFlipIn = flipIn;
+    if (crashed) this.pitchTarget = this.airPitch;
+    const rem = this.pitchTarget - this.airPitch;
+    if (Math.abs(rem) > 1e-3) {
+      const need = Math.abs(rem) / Math.max(0.18, this.landEta - 0.1);
+      const rate = Math.min(T.flipRate * 2.2, Math.max(T.flipRate, need));
+      this.airPitchVel = Math.sign(rem) * Math.min(rate, Math.abs(rem) / dt);
+    } else { this.airPitchVel = 0; this.airPitch = this.pitchTarget; }
+    // Spins: halten = drehen, loslassen = rastet auf die nächste halbe Drehung ein (in Drehrichtung)
+    if (spinIn !== 0) this.airYawVel += (spinIn * T.spinRate - this.airYawVel) * Math.min(1, dt * 10);
+    else {
+      const dir = Math.sign(this.airYawVel), q = this.airYaw / Math.PI;
+      const tgt = (dir === 0 ? Math.round(q) : dir > 0 ? (q - Math.floor(q) > 0.25 ? Math.ceil(q) : Math.floor(q)) : (Math.ceil(q) - q > 0.25 ? Math.floor(q) : Math.ceil(q))) * Math.PI;
+      const want = Math.max(-T.spinRate, Math.min(T.spinRate, (tgt - this.airYaw) * 9));
+      this.airYawVel += (want - this.airYawVel) * Math.min(1, dt * 14);
+    }
     this.airYaw += this.airYawVel * dt;
     this.airPitch += this.airPitchVel * dt;
-    if (inp.shift && !crashed) this.grabTime += dt;
-    this.tuck += ((inp.shift ? 1 : 0.35) - this.tuck) * Math.min(1, dt * 8);
+    if (!inp.jump) this.trickJump = true;           // erst loslassen, dann zählt Sprung als Grab
+    const gk = crashed ? null : this.grabOf(inp);
+    this.curGrab = gk;
+    if (gk) {
+      this.grabTime += dt;
+      const last = this.grabs[this.grabs.length - 1];
+      if (last && last.kind === gk) last.time += dt; else this.grabs.push({ kind: gk, time: dt });
+    }
+    this.tuck += ((gk ? 1 : 0.35) - this.tuck) * Math.min(1, dt * 8);
 
     this.pos.addScaledVector(this.vel, dt);
     const h = groundHeight(this.pos.x, this.pos.z);
@@ -352,6 +442,17 @@ export class Skier {
       this.land();
     }
     this.treeCheck();
+  }
+
+  /** Grobe Restflugzeit: Flugbahn vorausrechnen, bis sie unter den Boden geht. */
+  private timeToLand() {
+    const g = this.tune.g;
+    for (let t = 0.05; t < 4; t += 0.05) {
+      const x = this.pos.x + this.vel.x * t, z = this.pos.z + this.vel.z * t;
+      const y = this.pos.y + this.vel.y * t - 0.5 * g * t * t;
+      if (y <= groundHeight(x, z)) return t;
+    }
+    return 4;
   }
 
   private land() {
@@ -383,10 +484,10 @@ export class Skier {
     const flips = Math.round(Math.abs(this.airPitch) / (Math.PI * 2));
     this.landSquash = sketchy ? 1 : Math.min(1, 0.3 + impact / 10);
     this.events.push({
-      type: 'land', spin, flips, flipDir: Math.sign(this.airPitch), grab: this.grabTime,
+      type: 'land', spin, flips, flipDir: Math.sign(this.airPitch), grab: this.grabTime, grabs: this.grabs.filter((g) => g.time >= 0.2),
       air: this.airTime, quality, switchLand, impact, sketchy,
     });
-    this.airYaw = 0; this.airPitch = 0;
+    this.airYaw = 0; this.airPitch = 0; this.curGrab = null;
   }
 
   crash(reason: 'landing' | 'tree') {
@@ -397,15 +498,16 @@ export class Skier {
     // Luft-Drehung zurücksetzen, sonst steht der Fahrer nach dem Sturz schräg
     this.airYaw = 0; this.airPitch = 0; this.airYawVel = 0; this.airPitchVel = 0;
     this.grabTime = 0; this.spinLock = false; this.flipLock = false;
+    this.press = 0; this.pressT = 0; this.butterYaw = 0; this.curGrab = null; this.grabs = [];
     this.events.push({ type: 'crash', reason });
   }
 
   /** Visuelle Ausrichtung des Fahrers. */
   orientation(out: THREE.Quaternion, alignSmooth: THREE.Vector3) {
     const qa = new THREE.Quaternion().setFromUnitVectors(UP, alignSmooth);
-    const yawVis = this.heading + this.airYaw + this.skid * 1.15 * (this.steerSm >= 0 ? 1 : -1);
+    const yawVis = this.heading + this.airYaw + this.butterYaw + this.skid * 1.15 * (this.steerSm >= 0 ? 1 : -1);
     const qy = new THREE.Quaternion().setFromAxisAngle(UP, yawVis);
-    const qp = new THREE.Quaternion().setFromAxisAngle(this.tmp.set(1, 0, 0), this.airPitch);
+    const qp = new THREE.Quaternion().setFromAxisAngle(this.tmp.set(1, 0, 0), this.airPitch + this.pressSm * 0.22);
     const lean = this.onGround && !this.crashed ? this.steerSm * Math.min(0.75, 0.15 + this.speed / 28) * (1 - this.skid * 0.6) : 0;
     const qr = new THREE.Quaternion().setFromAxisAngle(this.tmp.set(0, 0, 1), lean);
     return out.copy(qa).multiply(qy).multiply(qp).multiply(qr);

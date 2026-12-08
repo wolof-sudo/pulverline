@@ -1,11 +1,11 @@
 import * as THREE from 'three';
-import { Skier, emptyInput } from './skier';
+import { Skier, emptyInput, type GrabKind } from './skier';
 import { lifts as worldLifts, rails, pistes, nearestPiste, LEVEL_COLOR, type Piste, gates, pathX, path2X, pathYaw, FINISH_Z, START_Z, groundHeight, Z_MAX, X_MIN, X_MAX } from './world';
 import { makeMarkers, makeKickers, makeGates, makeArch, type GateView } from './scenery';
 import { Atmosphere, makeLamps, terrainMaterial, Terrain, makeFarMountains, Forest, makeRocks, updateTiles, SUN_DIR } from './stylized';
 import { toonify, addOutlines } from './toon';
 import { Post } from './post';
-import { Controls, type Device } from './input';
+import { Controls, keyLabel, type Device } from './input';
 import {
   ITEMS, item, loadProfile, saveProfile, tuningFor, CAREER, medalFor, unlocked, EGG_REWARD,
   type CareerEvent, type Item, type Slot,
@@ -19,7 +19,7 @@ import { makeRails } from './park';
 import { RiderModel, loadRiderParts } from './rider';
 import { Thumbs } from './thumbs';
 import { Spray, Snowfall, Trails, SpeedLines, Sound } from './fx';
-import { TrickScorer } from './tricks';
+import { TrickScorer, GRABS } from './tricks';
 import { Online } from './online';
 import { F_MENU, F_BOOST, F_LIFT, type ResultRow } from './net';
 
@@ -89,6 +89,9 @@ let post: Post;
 let tunnel: Tunnel;
 let lift: Lift;
 const grindRecent: string[] = [];
+// Kombo: Tricks, die innerhalb von COMBO_WIN Sekunden Bodenzeit aufeinander folgen, multiplizieren sich
+const COMBO_WIN = 3;
+let comboN = 0, comboT = 0;
 const balEl = document.getElementById('bal')!, balDot = document.getElementById('balDot')!;
 const allLifts: Lift[] = [];
 let minimap: Minimap;
@@ -340,7 +343,7 @@ function startRun(e: CareerEvent | null) {
   if (e?.piste) { const p = pistes.find((q) => q.id === e.piste); if (p) travelTo(p, true); }
   $('againBtn').hidden = false;
   $('againBtn').textContent = 'Nochmal fahren';
-  trails.clear(); scorer.reset(); grindRecent.length = 0;
+  trails.clear(); scorer.reset(); grindRecent.length = 0; comboN = 0; comboT = 0; updateCombo();
   raceT = 0; penalty = 0; gateIdx = 0; missed = 0; points = 0; bestTrick = 0; maxV = 0; crashes = 0; runCoins = 0;
   rec = []; splits = []; recT = 0;
   const showGates = !!e && e.gatePenalty > 0;
@@ -352,9 +355,9 @@ function startRun(e: CareerEvent | null) {
   $('nav').classList.toggle('racing', !!e);
   $('score').lastElementChild!.textContent = e?.kind === 'bigair' ? 'Bester Trick' : 'Trick-Punkte';
   const flipHint: Record<Device, string> = {
-    keyboard: 'Flips in der Luft: Bild ↑ vorwärts, Bild ↓ rückwärts',
-    gamepad: 'Flips in der Luft: LB vorwärts, LT rückwärts',
-    touch: 'Flips in der Luft: Knöpfe Front und Back',
+    keyboard: 'Flip: in der Luft einmal ↑ oder ↓ tippen, der Rest geht von selbst',
+    gamepad: 'Flip: in der Luft einmal LB oder LT tippen, der Rest geht von selbst',
+    touch: 'Flip: in der Luft einmal Front oder Back tippen, der Rest geht von selbst',
   };
   if (runCount++ < 3) note(flipHint[controls.device]);
   if (e) { state = 'countdown'; countT = 3; skier.frozen = true; }
@@ -384,8 +387,59 @@ function setPause(on: boolean) {
   $('pause').classList.toggle('open', on);
   sound.update(0, 0, 0, true);
   $('restartBtn').hidden = ev === ONLINE_RACE;
-  if (on) { $('pTime').textContent = ev ? `${ev.name}: ${fmt(raceT + penalty)}` : 'Freies Fahren'; $('pTravel').hidden = !!ev; ($('resumeBtn') as HTMLButtonElement).focus(); }
+  if (on) {
+    $('pTime').textContent = ev ? `${ev.name}: ${fmt(raceT + penalty)}` : 'Freies Fahren';
+    renderTrickList();
+    showTricks(!!ev);
+    $('trickBtn').hidden = !!ev;
+    ($('resumeBtn') as HTMLButtonElement).focus();
+  }
   else { last = performance.now(); acc = 0; }
+}
+
+function showTricks(on: boolean) {
+  $('pTricks').hidden = !on;
+  $('pTravel').hidden = on || !!ev;
+  $('trickBtn').setAttribute('aria-pressed', String(on));
+  $('trickBtn').textContent = on ? 'Pisten zeigen' : 'Trick-Liste';
+}
+/** Trick-Liste für das gerade benutzte Gerät: Trick, Eingabe, Punkte. */
+function renderTrickList() {
+  const d = controls.device;
+  const K = (...c: string[]) => c.map((x) => `<kbd>${x.length === 1 || x.startsWith('Key') ? keyLabel(x.length === 1 ? 'Key' + x : x) : x}</kbd>`).join(' ');
+  const grab = (k: GrabKind, kb: string, pad: string, touch: string): [string, string, string] =>
+    [GRABS[k].name, d === 'keyboard' ? kb : d === 'gamepad' ? pad : touch, `${nf(GRABS[k].pts)}+`];
+  const rows: ([string, string, string] | string)[] = [
+    'Grabs in der Luft (länger halten = mehr)',
+    grab('safety', K('Shift'), 'RT', 'Boost halten'),
+    grab('mute', `${K('KeyJ')} oder ${K('KeyX')}`, 'R-Stick links', 'Boost, nach links wischen'),
+    grab('nose', `${K('KeyI')} oder ${K('KeyQ')}`, 'R-Stick hoch', 'Boost, nach oben wischen'),
+    grab('tail', `${K('KeyK')} oder ${K('KeyZ')}`, 'R-Stick runter', 'Boost, nach unten wischen'),
+    grab('japan', `${K('KeyL')} oder ${K('KeyC')}`, 'R-Stick rechts', 'Boost, nach rechts wischen'),
+    grab('truck', `${K('KeyO')}, ${K('KeyF')} oder ${K('Space')}`, 'R3 oder A', 'Sprung in der Luft'),
+    'Drehungen und Flips',
+    ['Spin (halten, rastet beim Loslassen ein)', d === 'keyboard' ? `${K('←')} ${K('→')}` : d === 'gamepad' ? 'L-Stick' : 'Stick links/rechts', '300 bis 12\'000'],
+    ['Front-/Backflip (tippen, 2× = Double)', d === 'keyboard' ? `${K('↑')} ${K('↓')} oder ${K('Bild ↑')} ${K('Bild ↓')}` : d === 'gamepad' ? 'LB, LT' : 'Front, Back', '1\'600'],
+    ['Cork (Backflip + Spin)', 'beides gleichzeitig', '×1.3'],
+    ['Rodeo (Frontflip + Spin)', 'beides gleichzeitig', '×1.3'],
+    'Am Boden und im Park',
+    ['Nose/Tail-Press', d === 'keyboard' ? 'Nose- oder Tail-Taste' : d === 'gamepad' ? 'R-Stick hoch/runter' : 'Boost, hoch/runter wischen', '350/s'],
+    ['Butter 180/360', 'Press halten und lenken', '+400/+800'],
+    ['50-50, Boardslide', 'auf Rail oder Box springen', '1\'200/s'],
+    ['Grab auf der Rail', 'Grab halten', '×1.3+'],
+    ['Press auf der Box', 'Nose/Tail halten', '×1.4'],
+    'Kombo',
+    ['Tricks aneinanderreihen', `innert ${COMBO_WIN} s Bodenzeit`, 'bis ×3'],
+  ];
+  const box = $('pTrickList'); box.innerHTML = '';
+  for (const r of rows) {
+    if (typeof r === 'string') { const g = document.createElement('div'); g.className = 'g'; g.textContent = r; box.append(g); continue; }
+    const a = document.createElement('span'); a.textContent = r[0];
+    const b = document.createElement('span'); b.className = 'k'; b.innerHTML = r[1];
+    const c = document.createElement('span'); c.className = 'p'; c.textContent = r[2];
+    box.append(a, b, c);
+  }
+  $('pTricksHead').textContent = `Tricks (${d === 'keyboard' ? 'Tastatur' : d === 'gamepad' ? 'Controller' : 'Touch'})`;
 }
 
 /** Schnellreise: oben an den Start einer Piste. */
@@ -570,6 +624,7 @@ function buildMenu() {
   $('muteBtn').addEventListener('click', toggleMute);
   $('pausebtn').addEventListener('click', () => setPause(true));
   $('resumeBtn').addEventListener('click', () => setPause(false));
+  $('trickBtn').addEventListener('click', () => showTricks(!!$('pTricks').hidden));
   $('restartBtn').addEventListener('click', () => { setPause(false); startRun(ev); });
   // Schnellreise-Knöpfe in Pisten-Nummern-Reihenfolge (die Nummer steht im Schild)
   for (const p of pistes) {
@@ -958,46 +1013,62 @@ function handleEvents() {
       camKickV -= Math.min(3.2, e.impact * 0.28);
       if (e.air > 0.35) spray.emit(skier.pos, emitV.set(0, 1.5, 0), 4, 40 + Math.round(e.impact * 6), 0.4);
       const r = scorer.score(e);
-      if (r && state === 'run') {
-        points += r.points;
-        bestTrick = Math.max(bestTrick, r.points);
-        skier.boost = Math.min(1, skier.boost + r.points / 6000);
-        const c = Math.round(r.points / 8);
-        addCoins(c); runCoins += c;
-        toast(`${r.name}  +${nf(r.points)}`, [...r.tags, `${nf(c)} Münzen`].join(' · '));
-        sound.trick();
-      } else if (r) toast(r.name, r.tags.join(' · '));
+      if (r) award(r.name, r.points, r.tags);
+    } else if (e.type === 'press') {
+      const r = scorer.press(e.dir, e.time, e.spin);
+      award(r.name, r.points, r.tags);
     } else if (e.type === 'crash') {
       if (state === 'run') crashes++;
       camKickV -= 3;
       spray.emit(skier.pos, emitV.copy(skier.vel).multiplyScalar(0.3).setY(2), 5, 90, 0.5);
       sound.thump(0.9);
-      toast(e.reason === 'tree' ? 'Baum!' : 'Sturz', 'gleich geht\'s weiter', true);
+      toast(e.reason === 'tree' ? 'Baum!' : 'Sturz', comboN > 1 ? `Kombo ×${comboN} verloren` : 'gleich geht\'s weiter', true);
+      comboN = 0; comboT = 0; updateCombo();
     } else if (e.type === 'grind') {
       if (e.bail) { toast('Abgerutscht', 'Lenken hält die Balance', true); continue; }
       if (e.time < 0.25) continue;
-      const name = `${e.side ? 'Boardslide' : '50-50'} ${e.kind === 'rail' ? 'Rail' : 'Box'}`;
+      const pressed = e.kind === 'box' && e.press > 0.5;
+      const name = pressed ? `${e.pressDir >= 0 ? 'Nose' : 'Tail'} Press Box`
+        : `${e.side ? 'Boardslide' : '50-50'} ${e.kind === 'rail' ? 'Rail' : 'Box'}${e.grab ? ` mit ${GRABS[e.grab.kind].name}` : ''}`;
       const reps = grindRecent.filter((n) => n === name).length;
       grindRecent.push(name); if (grindRecent.length > 5) grindRecent.shift();
-      const base = e.time * (e.kind === 'rail' ? 1200 : 800) * (e.side ? 1.5 : 1) * (0.7 + 0.6 * e.balance);
+      const base = e.time * (e.kind === 'rail' ? 1200 : 800) * (e.side ? 1.5 : 1) * (0.7 + 0.6 * e.balance) * (pressed ? 1.4 : 1) * (e.grab ? 1.25 + GRABS[e.grab.kind].pts / 2000 : 1);
       const pts = Math.round(base * Math.pow(0.7, reps) / 10) * 10;
       const tags = [`${e.time.toFixed(1)} s`];
       if (e.balance > 0.6) tags.push('Ruhig');
       if (reps) tags.push(`Wiederholt ×${Math.pow(0.7, reps).toFixed(2)}`);
-      if (state === 'run') {
-        points += pts; bestTrick = Math.max(bestTrick, pts);
-        skier.boost = Math.min(1, skier.boost + pts / 6000);
-        const c = Math.round(pts / 8);
-        addCoins(c); runCoins += c;
-        toast(`${name}  +${nf(pts)}`, [...tags, `${nf(c)} Münzen`].join(' · '));
-        sound.trick();
-      }
+      award(name, pts, tags);
     } else if (e.type === 'bump') {
       sound.thump(0.5);
       spray.emit(skier.pos, emitV.set(0, 1.5, 0), 3, 25, 0.3);
     }
   }
   skier.events.length = 0;
+}
+
+/** Trick verbuchen: Kombo anwenden, Punkte, Boost, Münzen, Anzeige. */
+function award(name: string, base: number, tags: string[]) {
+  if (base <= 0) return;
+  comboN = comboT > 0 ? comboN + 1 : 1;
+  comboT = COMBO_WIN;
+  const mult = Math.min(3, 1 + 0.25 * (comboN - 1));
+  const pts = Math.round(base * mult / 10) * 10;
+  if (comboN > 1) tags = [...tags, `Kombo ×${mult.toFixed(2).replace(/\.?0+$/, '')}`];
+  updateCombo();
+  if (state !== 'run') { toast(name, tags.join(' · ')); return; }
+  points += pts;
+  bestTrick = Math.max(bestTrick, pts);
+  skier.boost = Math.min(1, skier.boost + pts / 6000);
+  const c = Math.round(pts / 8);
+  addCoins(c); runCoins += c;
+  toast(`${name}  +${nf(pts)}`, [...tags, `${nf(c)} Münzen`].join(' · '));
+  sound.trick();
+}
+function updateCombo() {
+  const el = $('combo');
+  el.classList.toggle('on', comboN > 1);
+  el.textContent = comboN > 1 ? `Kombo ${comboN}` : '';
+  el.style.setProperty('--t', String(Math.max(0, comboT / COMBO_WIN)));
 }
 
 function runLogic(dt: number, prevZ: number) {
@@ -1152,8 +1223,8 @@ function tick(dt: number, render: boolean) {
     rider.root.position.copy(skier.pos);
     rider.root.quaternion.slerp(tmpQ, skier.onGround ? Math.min(1, dt * 12) : 1);
     myPose[0] = lift.riding ? 1 : skier.onGround ? Math.max(skier.tuck, skier.charge * 0.8) : skier.tuck * 0.6;
-    myPose[1] = !skier.onGround && inp.shift ? 1 : 0;
-    rider.pose(myPose[0], myPose[1], skier.landSquash, skier.crashT, time, skier.steerSm);
+    myPose[1] = skier.curGrab ? 1 : 0;
+    rider.pose(myPose[0], myPose[1], skier.landSquash, skier.crashT, time, skier.steerSm, skier.curGrab ?? 'safety', skier.pressSm);
     rider.flicker(time, skier.boosting ? 1.3 : 0.35);
   }
   rider.root.visible = true;
@@ -1228,6 +1299,10 @@ function tick(dt: number, render: boolean) {
     const chOn = skier.charge > 0.02;
     if (hudCache.get('chOn') !== String(chOn)) { hudCache.set('chOn', String(chOn)); $('charge').style.opacity = chOn ? '1' : '0'; }
     if (chOn) ($('charge').firstElementChild as HTMLElement).style.width = `${Math.round(skier.charge * 100)}%`;
+    if (comboT > 0 && skier.onGround && !skier.grind && !skier.press) {
+      comboT -= dt;
+      if (comboT <= 0) { comboN = 0; comboT = 0; updateCombo(); } else $('combo').style.setProperty('--t', String(comboT / COMBO_WIN));
+    }
     if (splitTimer > 0) { splitTimer -= dt; if (splitTimer <= 0) $('split').classList.remove('show'); }
   }
 

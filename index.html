@@ -252,7 +252,7 @@ body.touch #prompt{bottom:auto;top:calc(26% + var(--safe-t))}
 #pause.open{opacity:1;pointer-events:auto;transition:opacity var(--dur-base) var(--ease-out)}
 #pause .card{width:min(680px,100%);max-height:100%;overflow:auto;background:var(--snow);color:var(--ink);border-radius:20px;padding:24px 28px;box-shadow:0 30px 80px rgba(5,15,35,.4);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 28px;transform:translateY(10px) scale(.98);transition:transform 120ms var(--ease-in)}
 #pause.open .card{transform:none;transition:transform var(--dur-base) var(--ease-out)}
-#pause .card:has(#pTravel[hidden]){width:min(360px,100%);grid-template-columns:1fr}
+#pause .card:has(#pTravel[hidden]):has(#pTricks[hidden]){width:min(360px,100%);grid-template-columns:1fr}
 .pmain{display:flex;flex-direction:column}
 #pTitle{font-size:40px;font-weight:800;font-stretch:112%;line-height:1}
 #pTime{font-size:15px;opacity:.7;margin:6px 0 18px}
@@ -272,6 +272,22 @@ body.touch #prompt{bottom:auto;top:calc(26% + var(--safe-t))}
 #pTravelList .sign{width:28px;height:28px;border-width:2px;font-size:12px;box-shadow:0 0 0 1px rgba(16,35,63,.18)}
 #pause .hint{margin:14px 0 0;font-size:13px;opacity:.6}
 body.touch #pause .hint{display:none}
+#combo{display:table;margin:6px 0 0 auto;font-style:normal;font-size:14px;font-weight:800;font-stretch:112%;color:#fff;background:var(--orange);border-radius:999px;padding:3px 10px;opacity:0;transform:scale(.8);transition:opacity var(--dur-fast) var(--ease-in),transform var(--dur-fast) var(--ease-in);
+  background-image:linear-gradient(90deg,rgba(255,255,255,.35) calc(var(--t,1) * 100%),transparent 0);text-shadow:none}
+#combo.on{opacity:1;transform:none;transition:opacity var(--dur-base) var(--ease-out),transform var(--dur-base) var(--ease-out)}
+#pTricks{border-left:1px solid rgba(16,35,63,.1);padding-left:28px;min-width:0}
+#pause .card:has(#pTricks:not([hidden])){width:min(860px,100%);grid-template-columns:minmax(0,.7fr) minmax(0,1.3fr)}
+.tlist .k{white-space:nowrap}
+#pTricks .sub{margin:6px 0 8px;font-weight:700;font-size:14px}
+.tlist{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:0 12px;font-size:13px;align-items:center;max-height:360px;overflow:auto;padding-right:4px}
+.tlist .g{grid-column:1/-1;font-weight:800;font-stretch:112%;font-size:12px;opacity:.55;margin:8px 0 2px}
+.tlist .g:first-child{margin-top:0}
+.tlist span{padding:4px 0;border-bottom:1px solid rgba(16,35,63,.07)}
+.tlist .p{text-align:right;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tlist kbd{font-size:11px;min-width:22px;padding:2px 5px}
+#tboost[data-grab]{background:#ffb15e}
+#tboost::after{content:"";position:absolute;inset:-9px;border-radius:50%;border:2px dashed rgba(255,255,255,.55);opacity:0;transition:opacity var(--dur-fast)}
+#tboost.down::after{opacity:1}
 #toasts{z-index:1;position:fixed;left:50%;bottom:calc(84px + var(--safe-b));transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}
 .toast{background:var(--ink2);padding:10px 16px;border-radius:12px;font-weight:600;font-size:15px;animation:toast 3.2s var(--ease-out) forwards;white-space:nowrap}
 @keyframes toast{0%{opacity:0;transform:translateY(8px)}8%{opacity:1;transform:none}85%{opacity:1}100%{opacity:0}}
@@ -291,6 +307,7 @@ body.touch #pause .hint{display:none}
 #stage:has(.panel.open) #bib{opacity:0;transform:translateY(16px) rotate(-2deg);pointer-events:none;transition-duration:var(--dur-fast);transition-timing-function:var(--ease-in)}
 body.touch #score{bottom:auto;top:calc(12px + var(--safe-t));right:auto;left:50%;transform:translateX(-50%);text-align:center}
 body.touch #pts{font-size:22px}
+body.touch #combo{margin:4px auto 0}
 @media (max-width:760px){
   #shell{grid-template-columns:1fr}
   #side{background:rgba(16,35,63,.93);padding:calc(18px + var(--safe-t)) 18px calc(18px + var(--safe-b))}
@@ -301,7 +318,7 @@ body.touch #pts{font-size:22px}
   .keys .k2,.keys .k3{display:none}
   #bib{display:none}
   #pause .card{grid-template-columns:1fr}
-  #pTravel{border-left:0;padding-left:0;border-top:1px solid rgba(16,35,63,.1);margin-top:16px;padding-top:8px}
+  #pTravel,#pTricks{border-left:0;padding-left:0;border-top:1px solid rgba(16,35,63,.1);margin-top:16px;padding-top:8px}
   #split{left:auto;right:calc(14px + var(--safe-r));top:calc(118px + var(--safe-t))}
   #score{bottom:auto;top:calc(66px + var(--safe-t));right:calc(66px + var(--safe-r))}#pts{font-size:22px}
   body.touch #boostbox{bottom:auto;top:calc(118px + var(--safe-t));width:34vw}
@@ -350,6 +367,7 @@ body.touch #pts{font-size:22px}
   #pTravel{padding-left:20px}
   #pTravelList{grid-template-columns:1fr 1fr}
   #pTravelList button small{display:none}
+  #pTricks{padding-left:20px}.tlist{max-height:none;font-size:12px}
 }
 @media (prefers-reduced-motion:reduce){
   .panel{transition:opacity 150ms linear!important;transform:none!important;opacity:0}.panel.open{opacity:1}
@@ -464,10 +482,13 @@ body.touch #pts{font-size:22px}
         <span>Carven, in der Luft drehen</span><span><kbd>←</kbd> <kbd>→</kbd></span><span class="k2">Linker Stick</span><span class="k3">Stick links/rechts</span>
         <span>Hocke, in der Luft Frontflip</span><span><kbd>↑</kbd></span><span class="k2">Stick hoch</span><span class="k3">Stick hoch</span>
         <span>Bremsen, in der Luft Backflip</span><span><kbd>↓</kbd></span><span class="k2">Stick runter, B</span><span class="k3">Stick runter</span>
-        <span>Frontflip (in der Luft)</span><span><kbd>Bild ↑</kbd></span><span class="k2">LB</span><span class="k3">Front</span>
-        <span>Backflip (in der Luft)</span><span><kbd>Bild ↓</kbd></span><span class="k2">LT</span><span class="k3">Back</span>
+        <span>Frontflip in der Luft (tippen, 2× = Double)</span><span><kbd>↑</kbd> oder <kbd>Bild ↑</kbd></span><span class="k2">LB</span><span class="k3">Front</span>
+        <span>Backflip in der Luft (tippen, 2× = Double)</span><span><kbd>↓</kbd> oder <kbd>Bild ↓</kbd></span><span class="k2">LT</span><span class="k3">Back</span>
         <span>Sprung (halten, loslassen)</span><span><kbd>Space</kbd></span><span class="k2">A</span><span class="k3">Sprung</span>
         <span>Boost, in der Luft Grab</span><span><kbd>Shift</kbd></span><span class="k2">RT oder X</span><span class="k3">Boost</span>
+        <span>Grab Nose, Tail, Mute, Japan</span><span><kbd>I</kbd> <kbd>K</kbd> <kbd>J</kbd> <kbd>L</kbd> oder <kbd>Q</kbd> <kbd>Y</kbd> <kbd>X</kbd> <kbd>C</kbd></span><span class="k2">Rechter Stick</span><span class="k3">Boost halten und wischen</span>
+        <span>Truck Driver (beide Hände)</span><span><kbd>O</kbd> <kbd>F</kbd> oder <kbd>Space</kbd> in der Luft</span><span class="k2">R3 oder A in der Luft</span><span class="k3">Sprung in der Luft</span>
+        <span>Nose/Tail-Press, mit Lenken Butter</span><span>Nose- oder Tail-Taste am Boden</span><span class="k2">Rechter Stick hoch/runter</span><span class="k3">Boost wischen hoch/runter</span>
         <span>Zurück zum letzten Tor</span><span><kbd>R</kbd></span><span class="k2">Y</span><span class="k3">R</span>
         <span>Neustart</span><span><kbd>Enter</kbd></span><span class="k2">Start</span><span class="k3">Ergebnis</span>
         <span>Pause</span><span><kbd>Esc</kbd></span><span class="k2">Select</span><span class="k3">Pause-Knopf</span>
@@ -482,7 +503,7 @@ body.touch #pts{font-size:22px}
   <div id="wallet" class="num"><span class="coin"></span><span id="coins">0</span></div>
   <button id="pausebtn" aria-label="Pause"><svg viewBox="0 0 18 18" width="16" height="16"><path d="M5 3v12M13 3v12" stroke="#fff" stroke-width="3" stroke-linecap="round"/></svg></button>
   <div id="boostbox"><div id="boostlbl">Boost lädt mit Tricks</div><div id="boostbar"><div id="boostfill"></div></div></div>
-  <div id="score"><b class="num" id="pts">0</b><span>Trick-Punkte</span></div>
+  <div id="score"><b class="num" id="pts">0</b><span>Trick-Punkte</span><i id="combo"></i></div>
   <div id="tricks" aria-live="polite"></div>
   <div id="nav">
     <div id="race"><div class="ev-name" id="evName">Rennen</div><div id="time" class="num">0:00.00</div><div id="sub"></div></div>
@@ -519,10 +540,11 @@ body.touch #pts{font-size:22px}
     <div class="pmain">
       <div id="pTitle">Pause</div>
       <div id="pTime"></div>
-      <div class="col"><button class="cta" id="resumeBtn">Weiterfahren</button><button class="ghostbtn" id="restartBtn">Neu starten</button><button class="ghostbtn" id="quitBtn">Zum Hauptmenü</button></div>
+      <div class="col"><button class="cta" id="resumeBtn">Weiterfahren</button><button class="ghostbtn" id="restartBtn">Neu starten</button><button class="ghostbtn" id="quitBtn">Zum Hauptmenü</button><button class="ghostbtn" id="trickBtn" aria-pressed="false">Trick-Liste</button></div>
       <p class="hint"><kbd>Esc</kbd> geht zurück ins Spiel</p>
     </div>
     <div id="pTravel"><div class="sub">Zu einer Piste reisen</div><div id="pTravelList"></div></div>
+    <div id="pTricks" hidden><div class="sub" id="pTricksHead">Tricks</div><div class="tlist" id="pTrickList"></div></div>
   </div>
 </div>
 <div id="toasts" aria-live="polite"></div>
