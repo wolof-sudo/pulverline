@@ -3,8 +3,10 @@
 import * as THREE from 'three';
 import { gradientMap } from './toon';
 
-export interface RiderColors { jacket: number; pants: number; helmet: number; skis: number; }
-export const DEFAULT_COLORS: RiderColors = { jacket: 0x2546c9, pants: 0x1b2233, helmet: 0xf4f4f4, skis: 0xff6a2b };
+export interface RiderColors { jacket: number; pants: number; helmet: number; skis: number; accent?: number; }
+export const DEFAULT_COLORS: RiderColors = { jacket: 0x2546c9, pants: 0x1b2233, helmet: 0xf4f4f4, skis: 0xff6a2b, accent: 0xff7a1a };
+export type HatKind = 'helmet' | 'beanie' | 'viking' | 'crown' | 'cat';
+export type PackKind = 'none' | 'pack' | 'airbag' | 'jet';
 
 const THIGH = 0.44, SHIN = 0.43, UPPER = 0.29, FORE = 0.27, SPINE = 0.36;
 const ANKLE_Y = 0.17;
@@ -44,7 +46,10 @@ export class RiderModel {
   root = new THREE.Group();
   private fig = new THREE.Group();   // ganze Figur, für Sturz-Purzeln
   private mats: THREE.MeshToonMaterial[] = [];
-  private paint: Record<'jacket' | 'pants' | 'helmet' | 'ski' | 'goggle', THREE.MeshToonMaterial>;
+  private paint: Record<'jacket' | 'pants' | 'helmet' | 'ski' | 'goggle' | 'accent', THREE.MeshToonMaterial>;
+  private hats: Record<HatKind, THREE.Object3D> = {} as Record<HatKind, THREE.Object3D>;
+  private packs: Record<PackKind, THREE.Object3D> = {} as Record<PackKind, THREE.Object3D>;
+  private flames: THREE.Mesh[] = [];
   private skis = new THREE.Group();
   private board: THREE.Mesh;
   private isBoard = false;
@@ -61,8 +66,10 @@ export class RiderModel {
     };
     const jacket = mat(c.jacket, 0.6), pants = mat(c.pants, 0.8), helmet = mat(c.helmet, 0.3, 0.1), ski = mat(c.skis, 0.35, 0.1);
     const goggle = mat(0xffa53a, 0.08, 0.9);
+    const accent = mat(c.accent ?? 0xff7a1a);
     const dark = mat(0x15181f, 0.6), skin = mat(0xd9a37f, 0.7), metal = mat(0xc9ced8, 0.3, 0.8);
-    this.paint = { jacket, pants, helmet, ski, goggle };
+    const gold = mat(0xe0b52a), white = mat(0xf4f6fa), red = mat(0xd52b1e), pink = mat(0xf29ab0);
+    this.paint = { jacket, pants, helmet, ski, goggle, accent };
     this.root.add(this.fig);
 
     // Ski mit aufgebogener Schaufel
@@ -100,12 +107,19 @@ export class RiderModel {
     for (const sd of ['L', 'R']) {
       cap(0.075, THIGH + 0.08, pants, 'thigh' + sd);
       cap(0.062, SHIN + 0.05, pants, 'shin' + sd);
-      const boot = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.2, 0.3), dark);
+      // Skischuh: Schale, Sohle, Schnalle
+      const boot = new THREE.Group();
+      const shellB = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.24, 0.3).translate(0, 0.02, 0), dark);
+      const sole = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.04, 0.33).translate(0, -0.1, 0), mat(0x2a2f3a));
+      const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.03, 0.05).translate(0, 0.06, 0.06), accent);
+      boot.add(shellB, sole, buckle);
       this.parts['boot' + sd] = boot; this.fig.add(boot);
-      cap(0.058, UPPER + 0.06, jacket, 'upper' + sd);
-      cap(0.05, FORE + 0.04, jacket, 'fore' + sd);
-      const glove = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), dark);
-      glove.scale.set(1, 1.1, 1.3);
+      cap(0.064, UPPER + 0.06, jacket, 'upper' + sd);
+      cap(0.056, FORE + 0.04, jacket, 'fore' + sd);
+      const glove = new THREE.Group();
+      const g1 = new THREE.Mesh(new THREE.SphereGeometry(0.062, 10, 8), dark); g1.scale.set(1, 1.1, 1.3);
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.066, 0.06, 10), accent); cuff.position.y = 0.06;
+      glove.add(g1, cuff);
       this.parts['hand' + sd] = glove; this.fig.add(glove);
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 1.15, 5).translate(0, -0.575, 0), metal);
       const basket = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 0.01, 8), dark);
@@ -113,10 +127,76 @@ export class RiderModel {
       this.poles.push(pole); this.fig.add(pole);
     }
     cap(0.11, 0.3, pants, 'hips', 1.45, 0.95);
-    cap(0.15, SPINE + 0.12, jacket, 'torso', 1.25, 0.85);
+    const torso = cap(0.155, SPINE + 0.12, jacket, 'torso', 1.3, 0.88);
+    // Jacke: Brust-Streifen, breiter Saum, Reissverschluss
+    const ring = (r: number, h: number, sx: number, sz: number, y: number, m: THREE.Material) => {
+      const g = new THREE.CylinderGeometry(r, r, h, 18, 1, true); g.scale(sx, 1, sz);
+      const o = new THREE.Mesh(g, m); o.position.y = y; o.userData.noOutline = true; (o.material as THREE.Material).side = THREE.DoubleSide; torso.add(o); return o;
+    };
+    ring(0.158, 0.055, 1.31, 0.9, 0.07, accent);
+    ring(0.168, 0.07, 1.33, 0.93, -0.19, jacket);
+    const zip = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.36, 0.012), dark); zip.position.set(0, -0.02, 0.137); torso.add(zip);
+    // Rucksäcke (hängen am Oberkörper, Rücken = -z)
+    const packs = new THREE.Group(); torso.add(packs);
+    this.packs.none = new THREE.Group();
+    { const g = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.16, 4, 10).scale(1.25, 1, 0.65), mat(0x3b4a5e)); body.position.set(0, -0.02, -0.19);
+      const flap = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.1, 0.06), accent); flap.position.set(0, 0.1, -0.25);
+      for (const sx of [-0.09, 0.09]) { const st = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.3, 0.02), dark); st.position.set(sx, 0.0, 0.135); g.add(st); }
+      g.add(body, flap); this.packs.pack = g; }
+    { const g = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.12, 0.2, 4, 10).scale(1.2, 1, 0.7), red); body.position.set(0, 0, -0.2);
+      const handle = new THREE.Mesh(new THREE.TorusGeometry(0.035, 0.012, 6, 10), white); handle.position.set(-0.12, 0.05, 0.12); handle.rotation.y = Math.PI / 2;
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.03, 0.02), white); strip.position.set(0, 0.06, -0.285);
+      for (const sx of [-0.09, 0.09]) { const st = new THREE.Mesh(new THREE.BoxGeometry(0.035, 0.3, 0.02), dark); st.position.set(sx, 0.0, 0.135); g.add(st); }
+      g.add(body, handle, strip); this.packs.airbag = g; }
+    { const g = new THREE.Group();
+      for (const sx of [-0.08, 0.08]) {
+        const tank = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.24, 4, 10), metal); tank.position.set(sx, 0, -0.2);
+        const noz = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.05, 0.06, 10), dark); noz.position.set(sx, -0.21, -0.2);
+        const fl = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.22, 10).rotateX(Math.PI), new THREE.MeshBasicMaterial({ color: 0xffa23a, transparent: true, opacity: 0.85 }));
+        fl.position.set(sx, -0.35, -0.2); fl.userData.noOutline = true; this.flames.push(fl);
+        g.add(tank, noz, fl);
+      }
+      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.24, 0.04), accent); plate.position.set(0, 0, -0.14);
+      g.add(plate); this.packs.jet = g; }
+    for (const k of Object.keys(this.packs) as PackKind[]) { packs.add(this.packs[k]); this.packs[k].visible = k === 'none'; }
     const head = new THREE.Group();
-    const shell = new THREE.Mesh(new THREE.SphereGeometry(0.125, 16, 12), helmet);
-    shell.scale.set(1, 1.05, 1.12); shell.position.y = 0.02;
+    // Kopfbedeckungen
+    const helmetG = new THREE.Group();
+    const shell = new THREE.Mesh(new THREE.SphereGeometry(0.135, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.62), helmet);
+    shell.scale.set(1, 1.08, 1.14); shell.position.y = 0.005;
+    const ridge = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.03, 0.26).translate(0, 0.14, -0.01), accent);
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.012, 14, 1, false, -0.9, 1.8), helmet); brim.position.set(0, 0.04, 0.075);
+    helmetG.add(shell, ridge, brim);
+    const beanie = new THREE.Group();
+    { const top = new THREE.Mesh(new THREE.SphereGeometry(0.13, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.55), helmet); top.scale.set(1, 1.15, 1.1);
+      const cuffB = new THREE.Mesh(new THREE.CylinderGeometry(0.133, 0.135, 0.05, 16), accent); cuffB.position.y = 0.03;
+      const pom = new THREE.Mesh(new THREE.IcosahedronGeometry(0.05, 1), accent); pom.position.y = 0.17;
+      beanie.add(top, cuffB, pom); }
+    const viking = new THREE.Group();
+    { const sh = shell.clone(); sh.material = mat(0x8f98a6);
+      viking.add(sh);
+      for (const sx of [-1, 1]) {
+        const path = new THREE.CatmullRomCurve3([new THREE.Vector3(sx * 0.11, 0.06, 0), new THREE.Vector3(sx * 0.2, 0.1, 0.02), new THREE.Vector3(sx * 0.24, 0.2, 0.04)]);
+        const horn = new THREE.Mesh(new THREE.TubeGeometry(path, 8, 0.025, 6), mat(0xf1e6cc));
+        const tipH = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.06, 6), mat(0xf1e6cc)); tipH.position.set(sx * 0.245, 0.23, 0.045);
+        viking.add(horn, tipH);
+      }
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.035, 16, 1, true), gold); band.position.y = 0.04; band.userData.noOutline = true; (band.material as THREE.Material).side = THREE.DoubleSide;
+      viking.add(band); }
+    const crown = new THREE.Group();
+    { const hb = helmetG.clone(); crown.add(hb);
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.085, 0.05, 10, 1, true), gold); base.position.y = 0.16; base.userData.noOutline = true; (base.material as THREE.Material).side = THREE.DoubleSide;
+      crown.add(base);
+      for (let i = 0; i < 5; i++) { const a = (i / 5) * Math.PI * 2; const sp = new THREE.Mesh(new THREE.ConeGeometry(0.02, 0.06, 5), gold); sp.position.set(Math.sin(a) * 0.085, 0.21, Math.cos(a) * 0.085); crown.add(sp);
+        const gem = new THREE.Mesh(new THREE.IcosahedronGeometry(0.012, 0), red); gem.position.set(Math.sin(a) * 0.092, 0.16, Math.cos(a) * 0.092); crown.add(gem); } }
+    const cat = new THREE.Group();
+    { const hb = helmetG.clone(); cat.add(hb);
+      for (const sx of [-1, 1]) { const ear = new THREE.Mesh(new THREE.ConeGeometry(0.045, 0.09, 4), helmet); ear.position.set(sx * 0.075, 0.15, -0.01); ear.rotation.z = -sx * 0.35;
+        const inner = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.05, 4), pink); inner.position.set(sx * 0.075, 0.145, 0.015); inner.rotation.z = -sx * 0.35; cat.add(ear, inner); } }
+    this.hats = { helmet: helmetG, beanie, viking, crown, cat };
+    for (const k of Object.keys(this.hats) as HatKind[]) this.hats[k].visible = k === 'helmet';
     const face = new THREE.Mesh(new THREE.SphereGeometry(0.095, 12, 10), skin);
     face.position.set(0, -0.03, 0.05);
     const gog = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.065, 16, 1, true, -1.1, 2.2), goggle);
@@ -125,7 +205,7 @@ export class RiderModel {
     const strap = new THREE.Mesh(new THREE.CylinderGeometry(0.128, 0.128, 0.04, 16, 1, true), dark);
     const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.11, 0.08, 12), jacket);
     collar.position.y = -0.14;
-    head.add(shell, face, gog, strap, collar);
+    head.add(helmetG, beanie, viking, crown, cat, face, gog, strap, collar);
     this.parts.head = head; this.fig.add(head);
 
     this.fig.traverse((o) => { if ((o as THREE.Mesh).isMesh) { o.castShadow = !ghost; } });
@@ -135,6 +215,20 @@ export class RiderModel {
   setColors(c: RiderColors) {
     this.paint.jacket.color.setHex(c.jacket); this.paint.pants.color.setHex(c.pants);
     this.paint.helmet.color.setHex(c.helmet); this.paint.ski.color.setHex(c.skis);
+    this.paint.accent.color.setHex(c.accent ?? 0xff7a1a);
+  }
+  /** Kopfposition im Modell (für Kamera-Ausschnitte). */
+  headPos(out: THREE.Vector3) { return out.copy(this.parts.head.position); }
+  /** Ski-/Board-Farbe und Skilänge aus dem Material im Verleih. */
+  setSkiLook(color: number | null, len = 1) {
+    if (color !== null) this.paint.ski.color.setHex(color);
+    this.skis.scale.set(1, 1, len);
+  }
+  setHat(k: HatKind) { for (const h of Object.keys(this.hats) as HatKind[]) this.hats[h].visible = h === k; }
+  setPack(k: PackKind) { for (const h of Object.keys(this.packs) as PackKind[]) this.packs[h].visible = h === k; }
+  /** Jetpack-Flammen flackern lassen (rein optisch). */
+  flicker(t: number, on = 1) {
+    this.flames.forEach((f, i) => { const s = (0.7 + 0.3 * Math.sin(t * 40 + i * 2)) * on; f.scale.set(1, Math.max(0.01, s), 1); });
   }
   setGoggle(color: number) { this.paint.goggle.color.setHex(color); }
   setBoard(on: boolean) {

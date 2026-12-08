@@ -14,6 +14,7 @@ import { Tunnel } from './tunnel';
 import { Lift, makeSigns } from './lift';
 import { Minimap } from './minimap';
 import { RiderModel } from './rider';
+import { Thumbs } from './thumbs';
 import { Spray, Snowfall, Trails, SpeedLines, Sound } from './fx';
 import { TrickScorer } from './tricks';
 
@@ -134,6 +135,7 @@ async function init() {
   lift = new Lift();
   scene.add(lift.group);
   outlined.push(lift.group);
+  const deck = makeLobbyDeck(); scene.add(deck); outlined.push(deck);
   {
     // Wegweiser zwischen den Pisten an der Abzweigung, Blick bergauf (Richtung -z)
     const fz = 150, fx = (pathX(fz) + path2X(fz)) / 2;
@@ -206,12 +208,21 @@ function resize() {
 window.addEventListener('resize', resize);
 
 // ---------- Ausrüstung ----------
+/** Fahrerfigur nach Ausrüstung anziehen (Spiel und Shop-Bilder). */
+function dress(m: RiderModel, eq: Record<Slot, string>) {
+  const suit = item(eq.suit), gog = item(eq.goggles), gear = item(eq.gear);
+  if (suit.colors) m.setColors(suit.colors);
+  m.setGoggle(gog.lens!.color);
+  m.setBoard(!!gear.board);
+  m.setSkiLook(gear.ski?.color ?? null, gear.ski?.len ?? 1);
+  m.setHat(item(eq.hat).hat ?? 'helmet');
+  m.setPack(item(eq.pack).pack ?? 'none');
+}
+const thumbs = new Thumbs(dress);
 function applyGear(over?: Partial<Record<Slot, string>>) {
   const eq = { ...profile.equipped, ...over };
-  const suit = item(eq.suit), gog = item(eq.goggles), gear = item(eq.gear);
-  if (suit.colors) rider.setColors(suit.colors);
-  rider.setGoggle(gog.lens!.color);
-  rider.setBoard(!!gear.board);
+  const gog = item(eq.goggles), gear = item(eq.gear);
+  dress(rider, eq);
   const l = gog.lens!;
   post?.setLens(l.tint, l.contrast, l.sat);
   if (scene.fog) (scene.fog as THREE.FogExp2).density = fogBase * l.fog;
@@ -496,6 +507,7 @@ function swatch(it: Item) {
   const map: Record<string, number[]> = {
     ski_allround: [0xff6a2b, 0xf4f4f4], ski_race: [0xd52b1e, 0x10233f], ski_twin: [0x1f5fbf, 0xd4ff2a],
     ski_powder: [0xf5f8fb, 0x8fa1b5, 0x1f5fbf], board_carve: [0x10233f, 0xff7a1a, 0x10233f],
+    ski_slalom: [0xd52b1e, 0xf4f4f4], ski_downhill: [0x10233f, 0xd9a400], board_park: [0xff2fa0, 0x1fc8c0],
   };
   return map[it.id] ?? [0xcccccc];
 }
@@ -508,6 +520,13 @@ function renderShop() {
     b.setAttribute('aria-pressed', String(it.id === shopSel));
     const sw = document.createElement('span'); sw.className = 'sw';
     for (const c of swatch(it)) { const i = document.createElement('i'); i.style.background = hex(c); sw.append(i); }
+    const pic = document.createElement('span'); pic.className = 'pic';
+    pic.append(sw);
+    thumbs.get(it, profile.equipped, (url) => {
+      if (!url) return;
+      const img = new Image(); img.src = url; img.alt = ''; img.decoding = 'async';
+      pic.append(img); pic.classList.add('ready');
+    });
     const name = document.createElement('b'); name.textContent = it.name;
     const st = document.createElement('span'); st.className = 'st';
     const owned = profile.owned.includes(it.id), eq = profile.equipped[it.slot] === it.id;
@@ -515,7 +534,7 @@ function renderShop() {
     if (eq) st.classList.add('on');
     const price = document.createElement('span'); price.className = 'price';
     if (!owned) { price.innerHTML = '<span class="coin"></span>'; price.append(it.price ? nf(it.price) : 'Gratis'); }
-    b.append(sw, name, st, price);
+    b.append(pic, name, st, price);
     b.addEventListener('click', () => {
       shopSel = it.id;
       applyGear({ [it.slot]: it.id });  // Vorschau am Fahrer
@@ -601,14 +620,15 @@ const tmpV = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
 
 function updateCamera(dt: number, t: number) {
   if (state === 'menu') {
-    // langsamer Flug über den Starthang
+    // Lobby: der eigene Fahrer steht oben am Start, die Kamera schwebt langsam vor ihm
     menuT += dt;
-    const z = 40 + menuT * 3.5 % 900;
-    const x = pathX(z) + 22 * Math.sin(menuT * 0.05);
-    camera.position.set(x, groundHeight(x, z) + 14, z);
-    const lz = z + 60;
-    camera.lookAt(pathX(lz) - 8, groundHeight(pathX(lz), lz) + 2, lz);
-    if (camera.fov !== 62) { camera.fov = 62; camera.updateProjectionMatrix(); }
+    const T = tmpV.copy(rider.root.position); T.y += 0.95;
+    const phi = Math.sin(menuT * 0.12) * 0.45 + 0.25;
+    const dist = 4.4 + Math.sin(menuT * 0.07) * 0.3;
+    camera.position.set(T.x + Math.sin(phi) * dist, T.y + 0.55 + Math.sin(menuT * 0.09) * 0.15, T.z - Math.cos(phi) * dist);
+    camera.lookAt(T.x, T.y + 0.05, T.z);
+    if (camera.fov !== 40) { camera.fov = 40; camera.updateProjectionMatrix(); }
+    lobbyFrame();
     camPos.copy(camera.position);
     return;
   }
@@ -653,6 +673,42 @@ function updateCamera(dt: number, t: number) {
   const wantFov = 68 + Math.max(0, Math.min(1, (v - 8) / 26)) * 20 + (skier.boosting ? 6 : 0);
   fov += (wantFov - fov) * Math.min(1, dt * 3);
   camera.fov = fov; camera.updateProjectionMatrix();
+}
+
+/** Fahrer in der Lobby in den freien Bereich zwischen Menü und offenem Fenster schieben. */
+let lobbyOff = 0;
+function lobbyFrame() {
+  const W = window.innerWidth, H = window.innerHeight;
+  let left = 0, right = W;
+  if (W > 760) {
+    left = $('side').getBoundingClientRect().right;
+    const open = panels.map((p) => $(p)).find((el) => el.classList.contains('open'));
+    if (open) right = Math.min(right, open.getBoundingClientRect().left);
+  }
+  const want = right - left > 160 ? (left + right) / 2 : W / 2;
+  lobbyOff += (W / 2 - want - lobbyOff) * 0.12;
+  camera.setViewOffset(W, H, lobbyOff, 0, W, H);
+}
+const LOBBY_Z = -24, LOBBY_X = pathX(LOBBY_Z) - 3;
+let lobbyY = 0;
+/** Holzpodest für die Lobby, damit der Fahrer eben steht. */
+function makeLobbyDeck() {
+  let top = -Infinity;
+  for (let dx = -2; dx <= 2; dx++) for (let dz = -2; dz <= 2; dz++) top = Math.max(top, groundHeight(LOBBY_X + dx, LOBBY_Z + dz));
+  lobbyY = top + 0.25;
+  const g = new THREE.Group();
+  const wood = new THREE.MeshStandardMaterial({ color: 0x8a5a36 }), snowM = new THREE.MeshStandardMaterial({ color: 0xf4f8ff });
+  const low = Math.min(groundHeight(LOBBY_X - 2, LOBBY_Z - 2), groundHeight(LOBBY_X + 2, LOBBY_Z + 2), groundHeight(LOBBY_X - 2, LOBBY_Z + 2), groundHeight(LOBBY_X + 2, LOBBY_Z - 2)) - 0.5;
+  const h = lobbyY - low;
+  const deck = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.3, h, 10), wood); deck.position.set(LOBBY_X, low + h / 2 - 0.04, LOBBY_Z);
+  const cap = new THREE.Mesh(new THREE.CylinderGeometry(2.05, 2.1, 0.08, 10), snowM); cap.position.set(LOBBY_X, lobbyY - 0.03, LOBBY_Z);
+  deck.castShadow = deck.receiveShadow = cap.receiveShadow = true;
+  g.add(deck, cap);
+  return g;
+}
+function placeInLobby() {
+  rider.root.position.set(LOBBY_X, lobbyY, LOBBY_Z);
+  rider.root.quaternion.setFromAxisAngle(tmpV.set(0, 1, 0), Math.PI - 0.15);
 }
 
 // ---------- Spiel ----------
@@ -831,11 +887,20 @@ function tick(dt: number, render: boolean) {
     else flightN.set(0, 1, 0);
     alignN.lerp(flightN, Math.min(1, dt * 4)).normalize();
   }
-  skier.orientation(tmpQ, alignN);
-  rider.root.position.copy(skier.pos);
-  rider.root.quaternion.slerp(tmpQ, skier.onGround ? Math.min(1, dt * 12) : 1);
-  rider.pose(lift.riding ? 1 : skier.onGround ? Math.max(skier.tuck, skier.charge * 0.8) : skier.tuck * 0.6, !skier.onGround && inp.shift ? 1 : 0, skier.landSquash, skier.crashT, time, skier.steerSm);
-  rider.root.visible = state !== 'menu';
+  if (state === 'menu') {
+    // Lobby: ruhig stehen, leicht wippen
+    placeInLobby();
+    rider.pose(0.08 + Math.sin(time * 1.3) * 0.04, 0, 0, 0, time, Math.sin(time * 0.5) * 0.15);
+    rider.flicker(time, 0.4);
+  } else {
+    skier.orientation(tmpQ, alignN);
+    rider.root.position.copy(skier.pos);
+    rider.root.quaternion.slerp(tmpQ, skier.onGround ? Math.min(1, dt * 12) : 1);
+    rider.pose(lift.riding ? 1 : skier.onGround ? Math.max(skier.tuck, skier.charge * 0.8) : skier.tuck * 0.6, !skier.onGround && inp.shift ? 1 : 0, skier.landSquash, skier.crashT, time, skier.steerSm);
+    rider.flicker(time, skier.boosting ? 1.3 : 0.35);
+  }
+  rider.root.visible = true;
+  if (state !== 'menu' && camera.view?.enabled) { camera.clearViewOffset(); lobbyOff = 0; }
   recordGhost(dt);
   updateGhost();
 
@@ -860,7 +925,7 @@ function tick(dt: number, render: boolean) {
   sound.update(state === 'menu' ? 0 : skier.speed, skier.carve, skier.skid, skier.onGround);
 
   // Licht: Sonne folgt dem Fahrer (scharfe Schatten), im Stollen wird's dunkel
-  const focus = state === 'menu' ? camera.position : skier.pos;
+  const focus = state === 'menu' ? rider.root.position : skier.pos;
   // auf Schatten-Texel einrasten: sonst flimmern Schattenkanten bei jeder Bewegung
   {
     const texel = (sun.shadow.camera.right - sun.shadow.camera.left) / sun.shadow.mapSize.x;

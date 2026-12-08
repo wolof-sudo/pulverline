@@ -71,6 +71,7 @@ button:focus-visible{outline:3px solid currentColor;outline-offset:3px}
 #stage{pointer-events:none;position:relative;overflow:hidden}
 .panel{position:absolute;inset:calc(24px + var(--safe-t)) calc(24px + var(--safe-r)) 24px 0;pointer-events:auto;background:rgba(245,248,251,.97);color:var(--ink);border-radius:20px;padding:26px 30px;display:flex;flex-direction:column;gap:14px;box-shadow:0 30px 80px rgba(5,15,35,.35);
   transform:translateX(calc(100% + 40px));transition:transform var(--dur-fast) var(--ease-in);overflow:hidden;max-width:860px;margin-left:auto}
+.panel{left:auto;width:max(min(720px,calc(100% - 300px)),min(100%,520px))}
 .panel.open{transform:none;transition:transform var(--dur-slow) var(--ease-out)}
 .panel h2{margin:0;font-size:32px;line-height:1;font-stretch:125%;font-weight:900;font-style:italic;letter-spacing:-.02em}
 .panel .intro{margin:0;opacity:.75;max-width:60ch}
@@ -94,14 +95,18 @@ button:focus-visible{outline:3px solid currentColor;outline-offset:3px}
 .tabs{display:flex;gap:4px;background:rgba(16,35,63,.07);padding:4px;border-radius:12px;align-self:flex-start;flex-wrap:wrap}
 .tabs button{padding:10px 16px;border-radius:9px;font-weight:600;min-height:44px;transition:background var(--dur-fast) var(--ease-out)}
 .tabs button[aria-selected=true]{background:#fff;box-shadow:0 1px 4px rgba(16,35,63,.15)}
-.rack{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(190px,28%);gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;padding:16px 4px 10px;margin:0 -4px;flex:none}
-.tag{scroll-snap-align:start;position:relative;background:#fff;border-radius:14px;padding:30px 16px 16px;text-align:left;display:flex;flex-direction:column;gap:6px;box-shadow:0 1px 0 rgba(16,35,63,.08),0 6px 18px rgba(16,35,63,.08);transition:transform var(--dur-fast) var(--ease-out),box-shadow var(--dur-fast) var(--ease-out);min-height:200px}
-.tag::before{content:"";position:absolute;top:10px;left:50%;width:12px;height:12px;margin-left:-6px;border-radius:50%;background:#e2e9f1;box-shadow:inset 0 1px 2px rgba(0,0,0,.2)}
+.rack{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px;overflow-y:auto;padding:14px 4px 10px;margin:0 -4px;flex:1 1 auto;min-height:0;align-content:start}
+.tag{position:relative;background:#fff;border-radius:14px;padding:10px 12px 12px;text-align:left;display:flex;flex-direction:column;gap:4px;box-shadow:0 1px 0 rgba(16,35,63,.08),0 6px 18px rgba(16,35,63,.08);transition:transform var(--dur-fast) var(--ease-out),box-shadow var(--dur-fast) var(--ease-out)}
+.tag .pic{position:relative;display:block;aspect-ratio:1;border-radius:10px;overflow:hidden;background:radial-gradient(120% 90% at 50% 20%,#ffffff 0%,#e6eef8 55%,#c9d8ea 100%);margin-bottom:6px}
+.tag .pic img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity var(--dur-base) var(--ease-out)}
+.tag .pic.ready img{opacity:1}
+.tag .pic .sw{position:absolute;left:10px;right:10px;bottom:10px;height:10px;border-radius:5px;transition:opacity var(--dur-base) var(--ease-out)}
+.tag .pic.ready .sw{opacity:0}
 .tag:hover{transform:translateY(-3px) rotate(-.6deg)}
 .tag[aria-pressed=true]{box-shadow:0 0 0 3px var(--ink),0 14px 28px rgba(16,35,63,.14)}
-.tag .sw{height:44px;border-radius:9px;display:flex;overflow:hidden;box-shadow:inset 0 0 0 1px rgba(16,35,63,.08)}
+.tag .sw{display:flex;overflow:hidden;box-shadow:inset 0 0 0 1px rgba(16,35,63,.08)}
 .tag .sw i{flex:1}
-.tag b{font-size:17px;font-stretch:112%;font-weight:800;line-height:1.15}
+.tag b{font-size:15px;font-stretch:112%;font-weight:800;line-height:1.15}
 .tag .price{margin-top:auto;display:flex;align-items:center;gap:6px;font-weight:700}
 .tag .price .coin{width:16px;height:16px}
 .tag .st{font-size:13px;font-weight:700;color:var(--blue)}
@@ -208,8 +213,8 @@ body.touch #pts{font-size:22px}
   #shell{grid-template-columns:1fr}
   #side{background:rgba(16,35,63,.93);padding:calc(18px + var(--safe-t)) 18px calc(18px + var(--safe-b))}
   #stage{position:fixed;inset:0}
-  .panel{inset:calc(10px + var(--safe-t)) 10px calc(10px + var(--safe-b)) 10px;padding:22px 18px}
-  .rack{grid-auto-columns:minmax(170px,70%)}
+  .panel{inset:calc(10px + var(--safe-t)) 10px calc(10px + var(--safe-b)) 10px;padding:22px 18px;width:auto}
+  .rack{grid-template-columns:repeat(auto-fill,minmax(130px,1fr))}
   .keys{grid-template-columns:auto 1fr}
   .keys .k2,.keys .k3{display:none}
   #time{font-size:26px}#kmh{font-size:42px}.bib{min-width:120px}
@@ -228,7 +233,8 @@ body.touch #pts{font-size:22px}
   .sign{width:32px;height:32px}
   .panel{inset:calc(8px + var(--safe-t)) calc(8px + var(--safe-r)) 8px 0;padding:16px 20px;gap:10px}
   .panel h2{font-size:24px}.close{top:8px;right:8px}
-  .tag{min-height:150px;padding-top:24px}.tag .sw{height:30px}.rack{padding-top:8px}
+  .rack{padding-top:8px;grid-template-columns:repeat(auto-fill,minmax(120px,1fr))}
+  .tabs{flex-wrap:nowrap;overflow-x:auto;max-width:100%;align-self:stretch;flex:none}.tabs button{flex:none;min-height:38px;padding:6px 12px;white-space:nowrap}
 }
 @media (prefers-reduced-motion:reduce){
   .panel{transition:opacity 150ms linear!important;transform:none!important;opacity:0}.panel.open{opacity:1}
@@ -257,7 +263,7 @@ body.touch #pts{font-size:22px}
     <div class="modes">
       <button class="mode" id="mCareer"><span class="sign red" aria-hidden="true"></span><b>Karriere</b><span>Fünf Events, Medaillen, Preisgeld.</span></button>
       <button class="mode" id="mFree"><span class="sign blue" aria-hidden="true"></span><b>Freies Fahren</b><span>Kein Timer. Tricks bringen Münzen. Der Berg hat Geheimnisse.</span></button>
-      <button class="mode" id="mShop"><span class="sign hang" aria-hidden="true"></span><b>Skiverleih</b><span>Ski, Snowboard, Anzüge und Brillen, die wirklich etwas ändern.</span></button>
+      <button class="mode" id="mShop"><span class="sign hang" aria-hidden="true"></span><b>Skiverleih</b><span>Ski, Boards, Anzüge, Brillen, Helme und Rucksäcke.</span></button>
       <button class="mode" id="mOnline"><span class="sign diamond" aria-hidden="true"></span><b>Online</b><span>Mit Freunden fahren und Rennen. Kommt als Nächstes.</span></button>
     </div>
     <div class="side-foot">
@@ -280,6 +286,8 @@ body.touch #pts{font-size:22px}
         <button role="tab" data-slot="gear" aria-selected="true">Ski und Board</button>
         <button role="tab" data-slot="suit" aria-selected="false">Anzüge</button>
         <button role="tab" data-slot="goggles" aria-selected="false">Brillen</button>
+        <button role="tab" data-slot="hat" aria-selected="false">Helme und Mützen</button>
+        <button role="tab" data-slot="pack" aria-selected="false">Rucksäcke</button>
       </div>
       <div class="rack" id="rack"></div>
       <div class="detail">
